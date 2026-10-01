@@ -11,6 +11,7 @@ import tomllib
 
 from splent_framework.utils.path_utils import PathUtils
 from splent_framework.utils.pyproject_reader import PyprojectReader
+from splent_framework.utils.uvl_resolver import resolve_product_uvl
 from splent_framework.managers.feature_loader import (
     FeatureEntryParser,
     FeatureError,
@@ -322,38 +323,8 @@ class FeatureManager:
     def _resolve_uvl_path(self, product_dir: str) -> str | None:
         """Return the absolute path to the UVL file, or None.
 
-        Resolution order:
-          1. SPL catalog: [tool.splent].spl → workspace/splent_catalog/{spl}/{spl}.uvl
-          2. Legacy: [tool.splent.uvl].file → product_dir/uvl/{file}
+        See :func:`splent_framework.utils.uvl_resolver.resolve_product_uvl`
+        for the resolution order (working copy, cache, legacy catalog,
+        legacy [tool.splent.uvl].file).
         """
-        try:
-            reader = PyprojectReader.for_product(product_dir)
-        except (FileNotFoundError, RuntimeError):
-            return None
-
-        # 1. Catalog resolution: [tool.splent].spl
-        spl_name = reader.splent_config.get("spl")
-        if spl_name:
-            workspace = PathUtils.get_working_dir()
-            catalog_uvl = os.path.join(
-                workspace, "splent_catalog", spl_name, f"{spl_name}.uvl"
-            )
-            if os.path.isfile(catalog_uvl):
-                return catalog_uvl
-            # Runtime survives without the model: the order resolver falls
-            # back to pyproject order, which a pinned product already ships
-            # correct. A deployed image has no catalog at all, so at warning
-            # level this would nag on every command. The commands that truly
-            # need the model (validate, configure, spl:*) report their own
-            # error when it is missing.
-            logger.debug(
-                "UVL not found for SPL '%s'. Run: splent spl:fetch %s",
-                spl_name,
-                spl_name,
-            )
-
-        # 2. Legacy: [tool.splent.uvl].file inside product
-        uvl_file = reader.uvl_config.get("file")
-        if not uvl_file:
-            return None
-        return os.path.join(product_dir, "uvl", uvl_file)
+        return resolve_product_uvl(product_dir, PathUtils.get_working_dir())

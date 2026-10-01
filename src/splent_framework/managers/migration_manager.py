@@ -147,6 +147,7 @@ class MigrationManager:
         """
         from splent_framework.utils.path_utils import PathUtils
         from splent_framework.utils.pyproject_reader import PyprojectReader
+        from splent_framework.utils.uvl_resolver import resolve_product_uvl
         from splent_framework.managers.feature_order import FeatureLoadOrderResolver
         from splent_framework.managers.feature_loader import FeatureEntryParser
 
@@ -166,14 +167,8 @@ class MigrationManager:
         if not features_raw:
             return {}
 
-        # Resolve UVL-based load order
-        uvl_file = None
-        try:
-            uvl_cfg = reader.uvl_config
-            if uvl_cfg.get("file"):
-                uvl_file = os.path.join(product_dir, "uvl", uvl_cfg["file"])
-        except (RuntimeError, KeyError):
-            pass
+        # Resolve UVL-based load order (same model lookup as FeatureManager)
+        uvl_file = resolve_product_uvl(product_dir, PathUtils.get_working_dir())
 
         parser = FeatureEntryParser()
         resolver = FeatureLoadOrderResolver(parser)
