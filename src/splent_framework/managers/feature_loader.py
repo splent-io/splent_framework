@@ -371,13 +371,25 @@ class FeatureIntegrator:
                 continue
             if key not in snapshot:
                 trace[key] = {"value": value, "source": source, "action": "added"}
+            elif snapshot[key] != value and key not in trace:
+                # Nobody set the key before: the product config and every
+                # earlier feature are traced, so the old value is a default
+                # from Flask or the framework (Flask ships SESSION_COOKIE_NAME
+                # = "session"). Configuring a default is not a conflict, and
+                # reporting it as one made check:product warn on every
+                # product that uses session_redis.
+                trace[key] = {
+                    "value": value,
+                    "source": source,
+                    "action": "added",
+                    "prev_value": snapshot[key],
+                }
             elif snapshot[key] != value:
-                prev = trace.get(key, {})
                 trace[key] = {
                     "value": value,
                     "source": source,
                     "action": "overwritten",
-                    "prev_source": prev.get("source", "product"),
+                    "prev_source": trace[key]["source"],
                     "prev_value": snapshot[key],
                 }
 
