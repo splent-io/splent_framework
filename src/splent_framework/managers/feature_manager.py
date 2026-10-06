@@ -324,7 +324,7 @@ class FeatureManager:
         """Return the absolute path to the UVL file, or None.
 
         See :func:`splent_framework.utils.uvl_resolver.resolve_product_uvl`
-        for the resolution order (working copy, cache, legacy catalog,
-        legacy [tool.splent.uvl].file).
+        for the resolution order (working copy, cache, legacy
+        [tool.splent.uvl].file).
         """
         return resolve_product_uvl(product_dir, PathUtils.get_working_dir())

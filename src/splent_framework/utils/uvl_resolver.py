@@ -11,8 +11,7 @@ CLI's ``spl_store.find_uvl`` does:
   2. Cache: ``<workspace>/.splent_cache/spls/<name>@<version or DOI slug>/``,
      keyed on the product's pin (``[tool.splent].spl`` plus
      ``[tool.splent.spl_model]``), then any other cached copy of that name.
-  3. Legacy catalog: ``<workspace>/splent_catalog/<name>/``.
-  4. Legacy product file: ``[tool.splent.uvl].file`` → ``product_dir/uvl/{file}``.
+  3. Legacy product file: ``[tool.splent.uvl].file`` → ``product_dir/uvl/{file}``.
 
 The directory naming is duplicated from the CLI on purpose: the framework runs
 inside deployed images where splent_cli is not installed. Keep both in sync.
@@ -30,7 +29,6 @@ logger = logging.getLogger(__name__)
 
 WORKING_COPY_PREFIX = "splent_spl_"
 CACHE_ROOT_PARTS = (".splent_cache", "spls")
-CATALOG_DIRNAME = "splent_catalog"
 METADATA_FILENAME = "metadata.toml"
 
 
@@ -156,7 +154,7 @@ def find_spl_uvl(
         if model:
             return model
 
-    return _model_in(os.path.join(workspace, CATALOG_DIRNAME, name), name, any_uvl=True)
+    return None
 
 
 def resolve_product_uvl(product_dir: str, workspace: str | None = None) -> str | None:

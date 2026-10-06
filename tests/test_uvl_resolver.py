@@ -1,7 +1,7 @@
 """
-Tests for uvl_resolver — finding a product's UVL model on disk without
-splent_catalog: working copy, cache keyed on the product's pin, legacy
-catalog and legacy [tool.splent.uvl].file, in that order.
+Tests for uvl_resolver — finding a product's UVL model on disk: working
+copy, cache keyed on the product's pin, and legacy [tool.splent.uvl].file,
+in that order.
 """
 
 import pytest
@@ -121,9 +121,9 @@ class TestSources:
         expected = write_uvl(tmp_path / ".splent_cache" / "spls" / "cms_spl@v1")
         assert find_spl_uvl(str(tmp_path), "cms_spl") == expected
 
-    def test_legacy_catalog(self, tmp_path):
-        expected = write_uvl(tmp_path / "splent_catalog" / "cms_spl")
-        assert find_spl_uvl(str(tmp_path), "cms_spl") == expected
+    def test_a_leftover_splent_catalog_directory_is_ignored(self, tmp_path):
+        write_uvl(tmp_path / "splent_catalog" / "cms_spl")
+        assert find_spl_uvl(str(tmp_path), "cms_spl") is None
 
     def test_nothing_on_disk(self, tmp_path):
         assert find_spl_uvl(str(tmp_path), "cms_spl", version="v2", doi=DOI) is None
@@ -135,10 +135,9 @@ class TestSources:
 
 
 class TestPrecedence:
-    def test_working_copy_beats_cache_and_catalog(self, tmp_path):
+    def test_working_copy_beats_cache(self, tmp_path):
         expected = write_uvl(tmp_path / "splent_spl_cms")
         write_uvl(tmp_path / ".splent_cache" / "spls" / "cms_spl@v2")
-        write_uvl(tmp_path / "splent_catalog" / "cms_spl")
         assert find_spl_uvl(str(tmp_path), "cms_spl", version="v2") == expected
 
     def test_stripped_working_copy_beats_literal(self, tmp_path):
@@ -177,13 +176,7 @@ class TestPrecedence:
     def test_other_version_not_used_when_version_pinned(self, tmp_path):
         # Mirrors the CLI: a pinned version is never served by another one.
         write_uvl(tmp_path / ".splent_cache" / "spls" / "cms_spl@v1")
-        expected = write_uvl(tmp_path / "splent_catalog" / "cms_spl")
-        assert find_spl_uvl(str(tmp_path), "cms_spl", version="v2") == expected
-
-    def test_cache_beats_legacy_catalog(self, tmp_path):
-        write_uvl(tmp_path / "splent_catalog" / "cms_spl")
-        expected = write_uvl(tmp_path / ".splent_cache" / "spls" / "cms_spl@v2")
-        assert find_spl_uvl(str(tmp_path), "cms_spl", version="v2") == expected
+        assert find_spl_uvl(str(tmp_path), "cms_spl", version="v2") is None
 
 
 # ---------------------------------------------------------------------------
@@ -215,11 +208,6 @@ class TestResolveProductUvl:
         expected = write_uvl(tmp_path / "splent_spl_cms")
         product = write_product(tmp_path, spl="cms_spl")
         assert resolve_product_uvl(str(product)) == expected
-
-    def test_legacy_catalog_unchanged(self, tmp_path):
-        expected = write_uvl(tmp_path / "splent_catalog" / "cms_spl")
-        product = write_product(tmp_path, spl="cms_spl", legacy_file="app.uvl")
-        assert resolve_product_uvl(str(product), str(tmp_path)) == expected
 
     def test_legacy_uvl_file_when_spl_not_found(self, tmp_path):
         product = write_product(tmp_path, spl="cms_spl", legacy_file="app.uvl")
