@@ -65,7 +65,9 @@ def resolve_children(item: dict) -> list:
         label = child.get("label")
         href = child.get("href")
         if label and href:
-            out.append({"label": label, "href": href, "current": bool(child.get("current"))})
+            out.append(
+                {"label": label, "href": href, "current": bool(child.get("current"))}
+            )
     return out
 
 
