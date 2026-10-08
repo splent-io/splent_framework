@@ -25,6 +25,17 @@ It is a count rather than a boolean because ProxyFix reads the Nth entry from
 the right of ``X-Forwarded-For``. Setting it higher than the real number of
 proxies lets a caller inject entries that get read as the client address, so
 the value has to match the deployment rather than be turned "on".
+
+Only the headers a proxy overwrites can be believed. The usual nginx setup
+rewrites ``X-Forwarded-For``, ``X-Forwarded-Proto`` and ``X-Forwarded-Host``
+and passes ``X-Forwarded-Prefix`` and ``X-Forwarded-Port`` through untouched,
+so whatever the caller wrote there reaches the app as if the proxy had said
+it, and every external URL (a password reset link, a redirect) is built from
+it. Those two are therefore not trusted unless the deployment says its proxy
+sets them, through ``SPLENT_TRUSTED_PROXY_HEADERS``:
+
+    SPLENT_TRUSTED_PROXY_HEADERS=prefix        an app mounted under a path
+    SPLENT_TRUSTED_PROXY_HEADERS=prefix,port   and on a non standard port
 """
 
 import logging
@@ -33,6 +44,10 @@ import os
 logger = logging.getLogger(__name__)
 
 CONFIG_KEY = "SPLENT_TRUSTED_PROXIES"
+HEADERS_KEY = "SPLENT_TRUSTED_PROXY_HEADERS"
+# The forwarding headers a proxy does not always overwrite, by the name used
+# in SPLENT_TRUSTED_PROXY_HEADERS.
+OPTIONAL_HEADERS = ("prefix", "port")
 
 
 class ProxyManager:
@@ -45,15 +60,41 @@ class ProxyManager:
             return
         from werkzeug.middleware.proxy_fix import ProxyFix
 
+        extra = ProxyManager._extra_headers(app)
         app.wsgi_app = ProxyFix(
             app.wsgi_app,
             x_for=hops,
             x_proto=hops,
             x_host=hops,
-            x_port=hops,
-            x_prefix=hops,
+            x_port=hops if "port" in extra else 0,
+            x_prefix=hops if "prefix" in extra else 0,
         )
         logger.info("Trusting %s reverse prox(y/ies) in front of this app.", hops)
+
+    @staticmethod
+    def _extra_headers(app) -> set[str]:
+        # Same precedence as the count: the product config, then the
+        # environment. A list or a comma separated string, with or without
+        # the X-Forwarded- in front of each name.
+        raw = app.config.get(HEADERS_KEY)
+        if raw is None:
+            raw = os.getenv(HEADERS_KEY, "")
+        names = raw.split(",") if isinstance(raw, str) else list(raw or [])
+        extra = set()
+        for name in names:
+            key = str(name).strip().lower().removeprefix("x-forwarded-")
+            if not key:
+                continue
+            if key in OPTIONAL_HEADERS:
+                extra.add(key)
+            else:
+                logger.warning(
+                    "%s names %r, which is not one of %s. Ignoring it.",
+                    HEADERS_KEY,
+                    name,
+                    ", ".join(OPTIONAL_HEADERS),
+                )
+        return extra
 
     @staticmethod
     def _hops(app) -> int:

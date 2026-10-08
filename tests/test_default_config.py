@@ -177,3 +177,84 @@ class TestLocales:
         monkeypatch.setenv("BABEL_DEFAULT_LOCALE", "es")
         monkeypatch.setenv("BABEL_SUPPORTED_LOCALES", "  ,  ")
         assert Config().BABEL_SUPPORTED_LOCALES == ["es"]
+
+
+class TestCredentialsInTheUri:
+    """A password is text the operator chose, not part of the URI syntax."""
+
+    @pytest.mark.parametrize(
+        "password", ["p@ss/w#rd", "Ab3@xY9", "ab%41cd", "a:b?c d+e&f=g"]
+    )
+    def test_password_with_reserved_characters_round_trips(self, monkeypatch, password):
+        from sqlalchemy.engine import make_url
+
+        monkeypatch.setenv("MARIADB_USER", "us@er:x")
+        monkeypatch.setenv("MARIADB_PASSWORD", password)
+        monkeypatch.setenv("MARIADB_HOSTNAME", "db")
+        monkeypatch.setenv("MY_DB", "prod_db")
+
+        uri = _build_db_uri("MY_DB", "x")
+
+        assert isinstance(uri, str)
+        url = make_url(uri)
+        assert url.username == "us@er:x"
+        assert url.password == password
+        assert url.host == "db"
+        assert url.port == 3306
+        assert url.database == "prod_db"
+        assert password not in uri.split("@")[-1]
+
+
+class TestProductionSecretKey:
+    @pytest.mark.parametrize(
+        "value",
+        ["", "   ", "<SET>", " <SET> ", "dev_test_key_1234567890abcdefghijklmnopqrstu"],
+    )
+    def test_rejects_placeholder_secrets(self, monkeypatch, value):
+        monkeypatch.setenv("SECRET_KEY", value)
+        with pytest.raises(RuntimeError, match="SECRET_KEY"):
+            ProductionConfig()
+
+    def test_a_short_key_only_warns(self, monkeypatch, caplog):
+        monkeypatch.setenv("SECRET_KEY", "a-real-secret")
+        with caplog.at_level("WARNING"):
+            cfg = ProductionConfig()
+        assert cfg.SECRET_KEY == "a-real-secret"
+        assert "SECRET_KEY" in caplog.text
+
+    def test_a_long_key_is_taken_as_is_and_quietly(self, monkeypatch, caplog):
+        key = "k" * 48
+        monkeypatch.setenv("SECRET_KEY", key)
+        with caplog.at_level("WARNING"):
+            cfg = ProductionConfig()
+        assert cfg.SECRET_KEY == key
+        assert "SECRET_KEY" not in caplog.text
+
+
+class TestLocaleEdgeCases:
+    @pytest.mark.parametrize("value", ["", "   "])
+    def test_blank_default_locale_means_en(self, monkeypatch, value):
+        monkeypatch.setenv("BABEL_DEFAULT_LOCALE", value)
+        monkeypatch.delenv("BABEL_SUPPORTED_LOCALES", raising=False)
+        cfg = Config()
+        assert cfg.BABEL_DEFAULT_LOCALE == "en"
+        assert cfg.BABEL_SUPPORTED_LOCALES == ["en"]
+
+    @pytest.mark.parametrize(
+        "value", ["1", "true", "yes", "on", "TRUE", "Yes", "On", "  true  ", " 1\n"]
+    )
+    def test_negotiate_from_header_accepts_the_documented_spellings(
+        self, monkeypatch, value
+    ):
+        monkeypatch.setenv("BABEL_NEGOTIATE_FROM_HEADER", value)
+        assert Config().BABEL_NEGOTIATE_FROM_HEADER is True
+
+    @pytest.mark.parametrize(
+        "value", [None, "", "0", "false", "no", "off", "FALSE", "nope", "2"]
+    )
+    def test_negotiate_from_header_is_off_otherwise(self, monkeypatch, value):
+        if value is None:
+            monkeypatch.delenv("BABEL_NEGOTIATE_FROM_HEADER", raising=False)
+        else:
+            monkeypatch.setenv("BABEL_NEGOTIATE_FROM_HEADER", value)
+        assert Config().BABEL_NEGOTIATE_FROM_HEADER is False

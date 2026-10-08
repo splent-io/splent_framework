@@ -12,9 +12,20 @@ why the switch is a COUNT of proxies rather than a boolean.
 """
 
 import pytest
-from flask import Flask, request
+from flask import Flask, request, url_for
 
-from splent_framework.managers.proxy_manager import CONFIG_KEY, ProxyManager
+from splent_framework.managers.proxy_manager import (
+    CONFIG_KEY,
+    HEADERS_KEY,
+    ProxyManager,
+)
+
+
+@pytest.fixture(autouse=True)
+def _no_proxy_settings_from_the_shell(monkeypatch):
+    """An exported SPLENT_TRUSTED_PROXIES must not decide what a test sees."""
+    monkeypatch.delenv(CONFIG_KEY, raising=False)
+    monkeypatch.delenv(HEADERS_KEY, raising=False)
 
 
 def _app(**config):
@@ -25,7 +36,23 @@ def _app(**config):
     def who():
         return request.remote_addr or ""
 
+    @app.route("/where")
+    def where():
+        return f"{request.scheme} {request.host} {request.script_root!r} " + url_for(
+            "who", _external=True
+        )
+
     return app
+
+
+def _where(app, headers):
+    with app.test_client() as client:
+        return client.get(
+            "/where",
+            headers=headers,
+            environ_overrides={"REMOTE_ADDR": "10.0.0.1"},
+            base_url="http://internal:8000",
+        ).get_data(as_text=True)
 
 
 def _get(app, forwarded_for=None):
@@ -88,12 +115,16 @@ class TestTheSwitchItself:
         assert _get(app, forwarded_for="203.0.113.9") == "10.0.0.1"
 
     @pytest.mark.parametrize("value", ["", "yes", "true", None, -3])
-    def test_anything_that_is_not_a_count_of_proxies_reads_as_none(self, value):
+    def test_anything_that_is_not_a_count_of_proxies_reads_as_none(
+        self, value, monkeypatch
+    ):
+        # None defers to the environment, so the environment must say nothing.
+        monkeypatch.delenv(CONFIG_KEY, raising=False)
         app = _app(**{CONFIG_KEY: value})
         ProxyManager.init_app(app)
         assert _get(app, forwarded_for="203.0.113.9") == "10.0.0.1"
 
-    def test_installing_it_twice_does_not_stack_the_middleware(self):
+    def test_installing_it_twice_still_reads_the_last_hop(self):
         app = _app(**{CONFIG_KEY: 1})
         ProxyManager.init_app(app)
         wrapped = app.wsgi_app
@@ -101,3 +132,63 @@ class TestTheSwitchItself:
         assert app.wsgi_app is not wrapped  # it does wrap again
         # and the answer is still the last hop, not one further left
         assert _get(app, forwarded_for="1.2.3.4, 203.0.113.9") == "203.0.113.9"
+
+
+class TestHeadersTheProxyDoesNotOverwrite:
+    """A proxy that never sets X-Forwarded-Prefix or X-Forwarded-Port passes
+    the caller's own values through, so believing them by default lets a
+    stranger rewrite every external URL the app builds, password reset links
+    included, and turn a redirect into one that leaves the site."""
+
+    def test_a_client_prefix_or_port_is_not_believed(self):
+        app = _app(**{CONFIG_KEY: 1})
+        ProxyManager.init_app(app)
+        body = _where(
+            app,
+            {
+                "X-Forwarded-Prefix": "//evil.example",
+                "X-Forwarded-Port": "8443",
+                "X-Forwarded-Proto": "https",
+                "X-Forwarded-Host": "lab.example.org",
+                "X-Forwarded-For": "203.0.113.9",
+            },
+        )
+        assert body == "https lab.example.org '' https://lab.example.org/who"
+
+    def test_the_headers_the_proxy_overwrites_are_still_believed(self):
+        app = _app(**{CONFIG_KEY: 1})
+        ProxyManager.init_app(app)
+        assert _get(app, forwarded_for="203.0.113.9") == "203.0.113.9"
+        body = _where(app, {"X-Forwarded-Proto": "https"})
+        assert body.startswith("https ")
+
+    def test_a_deployment_under_a_prefix_can_opt_in(self, monkeypatch):
+        monkeypatch.setenv(HEADERS_KEY, "prefix")
+        app = _app(**{CONFIG_KEY: 1})
+        ProxyManager.init_app(app)
+        body = _where(app, {"X-Forwarded-Prefix": "/lab", "X-Forwarded-Port": "8443"})
+        assert body == "http internal:8000 '/lab' http://internal:8000/lab/who"
+
+    @pytest.mark.parametrize("value", ["port, prefix", ["Port", "PREFIX"]])
+    def test_both_can_be_trusted_from_the_product_config(self, value):
+        app = _app(**{CONFIG_KEY: 1, HEADERS_KEY: value})
+        ProxyManager.init_app(app)
+        body = _where(
+            app,
+            {
+                "X-Forwarded-Prefix": "/lab",
+                "X-Forwarded-Port": "8443",
+                "X-Forwarded-Host": "lab.example.org",
+            },
+        )
+        assert body == (
+            "http lab.example.org:8443 '/lab' http://lab.example.org:8443/lab/who"
+        )
+
+    def test_an_unknown_header_name_is_ignored(self, caplog):
+        app = _app(**{CONFIG_KEY: 1, HEADERS_KEY: "prefix, cookie"})
+        with caplog.at_level("WARNING"):
+            ProxyManager.init_app(app)
+        assert "cookie" in caplog.text
+        body = _where(app, {"X-Forwarded-Prefix": "/lab"})
+        assert "'/lab'" in body

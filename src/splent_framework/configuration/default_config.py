@@ -1,10 +1,27 @@
+import logging
 import os
+from urllib.parse import quote
+
+logger = logging.getLogger(__name__)
+
+# The key development runs with. Production must never sign with it.
+DEV_SECRET_KEY = "dev_test_key_1234567890abcdefghijklmnopqrstu"
+# What the shipped .env examples carry until a real key replaces it.
+SECRET_KEY_PLACEHOLDER = "<SET>"
+MIN_SECRET_KEY_LENGTH = 32
 
 
 def _build_db_uri(db_name_env: str, db_name_default: str) -> str:
+    # The user and password are quoted so that a character with a meaning in
+    # a URI (@ / # : ? %) stays part of the credential instead of moving the
+    # rest of it into the host or the database name. The result is still a
+    # plain string, which is what everything reading the config expects.
+    # quote rather than quote_plus: SQLAlchemy decodes with unquote, which
+    # would read a quote_plus space ("+") back as a literal plus sign.
+    user = quote(os.getenv("MARIADB_USER", "default_user"), safe="")
+    password = quote(os.getenv("MARIADB_PASSWORD", "default_password"), safe="")
     return (
-        f"mysql+pymysql://{os.getenv('MARIADB_USER', 'default_user')}:"
-        f"{os.getenv('MARIADB_PASSWORD', 'default_password')}@"
+        f"mysql+pymysql://{user}:{password}@"
         f"{os.getenv('MARIADB_HOSTNAME', 'localhost')}:3306/"
         f"{os.getenv(db_name_env, db_name_default)}"
     )
@@ -27,7 +44,7 @@ def _locales(raw: str, default: str) -> list[str]:
 
 class Config:
     # WARNING: override SECRET_KEY via env var in all non-development environments
-    SECRET_KEY = os.getenv("SECRET_KEY", "dev_test_key_1234567890abcdefghijklmnopqrstu")
+    SECRET_KEY = os.getenv("SECRET_KEY", DEV_SECRET_KEY)
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     TEMPLATES_AUTO_RELOAD = True
     UPLOAD_FOLDER = "uploads"
@@ -45,7 +62,11 @@ class Config:
         # with more than one locale. The language a wiki is taught in is
         # configuration of the product, not of a feature, so it belongs
         # here next to the timezone.
-        self.BABEL_DEFAULT_LOCALE = os.getenv("BABEL_DEFAULT_LOCALE", "en").strip()
+        # A line left blank in an .env means the default, not a locale with
+        # no name, which Flask-Babel refuses on every page it renders.
+        self.BABEL_DEFAULT_LOCALE = (
+            os.getenv("BABEL_DEFAULT_LOCALE") or ""
+        ).strip() or "en"
         self.BABEL_SUPPORTED_LOCALES = _locales(
             os.getenv("BABEL_SUPPORTED_LOCALES", ""), self.BABEL_DEFAULT_LOCALE
         )
@@ -83,9 +104,22 @@ class ProductionConfig(Config):
     def __init__(self):
         super().__init__()
         secret_key = os.getenv("SECRET_KEY")
-        if not secret_key:
+        if not secret_key or not secret_key.strip():
             raise RuntimeError(
                 "SECRET_KEY environment variable must be set in production."
+            )
+        if secret_key.strip() in (SECRET_KEY_PLACEHOLDER, DEV_SECRET_KEY):
+            raise RuntimeError(
+                "SECRET_KEY is still the placeholder or the development key. "
+                "Set a long random value in production, for example the "
+                "output of: python -c 'import secrets; print(secrets.token_urlsafe(48))'"
+            )
+        if len(secret_key.strip()) < MIN_SECRET_KEY_LENGTH:
+            logger.warning(
+                "SECRET_KEY is shorter than %s characters. Sessions and signed "
+                "links are only as strong as this key, so use a longer random "
+                "value in production.",
+                MIN_SECRET_KEY_LENGTH,
             )
         # Read here rather than inherited from the class attribute, which was
         # evaluated when the module was first imported, possibly before the

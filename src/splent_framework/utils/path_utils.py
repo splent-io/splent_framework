@@ -71,13 +71,16 @@ class PathUtils:
         splent_app = os.getenv("SPLENT_APP")
         working_dir = PathUtils.get_working_dir()
 
-        if is_splent_dev_mode():
-            return os.path.join(working_dir, splent_app, uploads_folder_name())
-
+        # Checked before either branch: in dev mode an empty name would
+        # otherwise resolve to <WORKING_DIR>/uploads, the workspace's own
+        # folder, and a caller that clears uploads would clear that.
         if not splent_app:
             raise FileNotFoundError(
-                "SPLENT_APP not set — cannot resolve uploads directory."
+                "SPLENT_APP is not set, so the uploads directory cannot be resolved."
             )
+
+        if is_splent_dev_mode():
+            return os.path.join(working_dir, splent_app, uploads_folder_name())
 
         try:
             package = importlib.util.find_spec(splent_app)
