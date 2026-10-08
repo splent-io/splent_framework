@@ -120,6 +120,12 @@ class TestPathTraversalBlocked:
         resp = client.get("/test_feature/js/%2e%2e%2fsecret.txt")
         assert resp.status_code in (403, 404)
 
+    def test_nested_traversal_blocked(self, client):
+        # The route accepts nested paths, so a traversal can start deeper.
+        resp = client.get("/test_feature/js/sub/dir/../../../../secret.txt")
+        assert resp.status_code in (403, 404)
+        assert b"super secret" not in resp.data
+
 
 # ---------------------------------------------------------------------------
 # Security: subfolder whitelist enforced

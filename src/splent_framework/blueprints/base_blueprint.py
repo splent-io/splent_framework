@@ -1,8 +1,13 @@
 # base_blueprint.py
-from flask import Blueprint, Response, abort
+from flask import Blueprint, abort
+from flask import send_file as flask_send_file
+import importlib
+import logging
+import mimetypes
 import os
 import sys
-import importlib
+
+logger = logging.getLogger(__name__)
 
 
 def create_blueprint(import_name: str, **kwargs) -> "BaseBlueprint":
@@ -81,13 +86,13 @@ class BaseBlueprint(Blueprint):
         assets_folder = os.path.join(self.feature_code_path, "assets")
         if os.path.exists(assets_folder):
             self.add_url_rule(
-                f"/{self.name}/<subfolder>/<filename>",
+                f"/{self.name}/<subfolder>/<path:filename>",
                 "assets",
                 self.send_file,
             )
 
     def _resolve_asset_path(self, subfolder, filename):
-        """Find an asset file, checking workspace root first (for compiled assets)."""
+        """Find an asset file in the feature package, then in the workspace working copy."""
         # Primary: feature_code_path (where the module was imported from)
         primary = os.path.join(self.feature_code_path, "assets", subfolder, filename)
         if os.path.isfile(primary):
@@ -95,7 +100,10 @@ class BaseBlueprint(Blueprint):
                 os.path.join(self.feature_code_path, "assets", subfolder)
             )
 
-        # Fallback: workspace root (editable feature may have compiled dist/ here)
+        # Fallback: the working copy at the workspace root. For an editable
+        # feature the primary path already is that copy, so this only matters
+        # for a pinned snapshot, whose compiled dist/ is gitignored and never
+        # built: in dev it borrows the missing file from the working copy.
         workspace = os.getenv("WORKING_DIR")
         if workspace:
             # feature_code_path looks like .../src/splent_io/splent_feature_X
@@ -113,6 +121,15 @@ class BaseBlueprint(Blueprint):
                 filename,
             )
             if os.path.isfile(fallback):
+                logger.debug(
+                    "Asset %s/%s of %s is missing from %s; serving it from the "
+                    "workspace working copy at %s",
+                    subfolder,
+                    filename,
+                    feature_name,
+                    self.feature_code_path,
+                    fallback,
+                )
                 return os.path.realpath(fallback), os.path.realpath(
                     os.path.join(
                         workspace,
@@ -151,12 +168,8 @@ class BaseBlueprint(Blueprint):
         ):
             abort(403)
 
-        if filename.endswith(".js"):
-            mimetype = "application/javascript"
-        elif filename.endswith(".css"):
-            mimetype = "text/css"
-        else:
-            mimetype = "text/plain"
-
-        with open(requested_path, "r") as f:
-            return Response(f.read(), mimetype=mimetype)
+        # Served as bytes with the type guessed from the extension, so a
+        # vendored font, image or SVG arrives intact and usable, not decoded
+        # as text and labelled text/plain.
+        mimetype = mimetypes.guess_type(requested_path)[0] or "application/octet-stream"
+        return flask_send_file(requested_path, mimetype=mimetype)

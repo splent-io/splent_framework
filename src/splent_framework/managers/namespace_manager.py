@@ -1,12 +1,19 @@
 # splent_framework/managers/namespace_manager.py
 
-import glob
 import importlib
 import logging
 import os
 import sys
 
+from splent_framework.managers.feature_loader import (
+    FeatureEntryParser,
+    FeatureError,
+    FeatureLinkResolver,
+    FeatureRef,
+    FeatureStructureValidator,
+)
 from splent_framework.utils.path_utils import PathUtils
+from splent_framework.utils.pyproject_reader import PyprojectReader
 
 logger = logging.getLogger(__name__)
 
@@ -14,78 +21,87 @@ logger = logging.getLogger(__name__)
 class NamespaceManager:
     @staticmethod
     def init_app(app=None):
-        """Register namespace packages for all organizations.
+        """Make the active product's declared features importable.
 
-        In development: scans .splent_cache/features and workspace root.
-        In production: features are pip-installed, so we just ensure
-        the namespace packages are importable.
+        In development each feature the product declares (for the current
+        SPLENT_ENV) sits behind a link in ``<product>/features/``. The src/ of
+        each one is put on sys.path here, before any feature is imported, so
+        a feature may import a declared sibling at module level whatever the
+        load order. Nothing else goes on sys.path: not an undeclared working
+        copy at the workspace root, not another cached version. That is the
+        same set a production image can import, so an import that works in
+        dev also works there. Nothing is written to ``.splent_cache``.
+
+        In production features are pip-installed. Their entries cannot be
+        resolved on disk and are skipped, and the import comes from
+        site-packages. With no SPLENT_APP or no product pyproject (the CLI
+        container), sys.path is left alone.
         """
         working_dir = PathUtils.get_working_dir()
-        base_cache_dir = os.path.join(working_dir, ".splent_cache", "features")
+        refs = NamespaceManager._declared_features(working_dir)
+        if refs:
+            features_dir = os.path.join(
+                working_dir, os.environ["SPLENT_APP"], "features"
+            )
+            NamespaceManager._add_declared_features(features_dir, refs)
 
-        orgs: list[str] = []
-
-        if os.path.exists(base_cache_dir):
-            # Development: resolve from cache + workspace root
-            orgs = NamespaceManager._detect_orgs(base_cache_dir)
-            if orgs:
-                NamespaceManager._ensure_init_files(orgs, base_cache_dir)
-                NamespaceManager._add_to_syspath(base_cache_dir)
-            NamespaceManager._add_workspace_root_features(working_dir)
-
-        # Always try to import known namespace packages.
-        # In production, pip-installed features make splent_io available
-        # without any cache or workspace root directories.
-        if not orgs:
-            orgs = ["splent_io"]
-
+        # Always try to import the namespace packages. In production,
+        # pip-installed features make splent_io available without any
+        # workspace directories.
+        orgs = list(dict.fromkeys(ref.org_safe for ref in refs)) or ["splent_io"]
         NamespaceManager._import_namespaces(orgs)
 
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _detect_orgs(base_cache_dir: str) -> list[str]:
-        """Return the list of org directory names found under base_cache_dir."""
-        return [
-            d
-            for d in os.listdir(base_cache_dir)
-            if os.path.isdir(os.path.join(base_cache_dir, d))
-        ]
+    def _declared_features(working_dir: str) -> list[FeatureRef]:
+        """Feature refs declared by the active product for SPLENT_ENV.
 
-    @staticmethod
-    def _ensure_init_files(orgs: list[str], base_cache_dir: str) -> None:
-        """Create missing __init__.py files so each org directory is a package."""
-        for org in orgs:
-            namespace_dir = os.path.join(base_cache_dir, org)
-            init_file = os.path.join(namespace_dir, "__init__.py")
-            os.makedirs(namespace_dir, exist_ok=True)
-            if not os.path.exists(init_file):
-                with open(init_file, "w") as f:
-                    f.write(f"# {org} namespace package\n")
-                logger.debug("Created missing namespace __init__.py for '%s'", org)
-
-    @staticmethod
-    def _add_to_syspath(base_cache_dir: str) -> None:
-        """Insert every feature src/ directory into sys.path."""
-        for src in glob.glob(os.path.join(base_cache_dir, "*", "*", "src")):
-            if src not in sys.path:
-                sys.path.insert(0, src)
-
-    @staticmethod
-    def _add_workspace_root_features(working_dir: str) -> None:
-        """Add src/ directories of editable features at the workspace root to sys.path.
-
-        Editable features live at {workspace}/{feature_name}/ with an internal
-        src/ directory.  Only directories matching the splent_feature_* naming
-        convention are considered.
+        Returns an empty list when there is no active product to read. An
+        unreadable pyproject is left for FeatureManager to report.
         """
-        for entry in os.listdir(working_dir):
-            if not entry.startswith("splent_feature_"):
+        splent_app = os.getenv("SPLENT_APP")
+        if not splent_app:
+            return []
+        product_dir = os.path.join(working_dir, splent_app)
+        try:
+            entries = PyprojectReader.for_product(product_dir).features_for_env(
+                os.getenv("SPLENT_ENV")
+            )
+        except FileNotFoundError:
+            return []
+        except (RuntimeError, ValueError) as e:
+            logger.debug("Cannot read the features of %s: %s", splent_app, e)
+            return []
+
+        parser = FeatureEntryParser()
+        refs = []
+        for entry in entries:
+            try:
+                refs.append(parser.parse(entry))
+            except FeatureError as e:
+                logger.debug("Skipping feature entry %r: %s", entry, e)
+        return refs
+
+    @staticmethod
+    def _add_declared_features(features_dir: str, refs: list[FeatureRef]) -> None:
+        """Insert the src/ of each declared feature that resolves on disk.
+
+        Resolved the same way FeatureLoader resolves it, through the
+        product's link, so the path is the one the loader adds later.
+        """
+        resolver = FeatureLinkResolver()
+        validator = FeatureStructureValidator()
+        for ref in refs:
+            try:
+                feature_dir = resolver.resolve(features_dir, ref)
+                src_root, _, _ = validator.validate(feature_dir, ref)
+            except FeatureError:
+                # Pip-installed, as in a production image.
                 continue
-            src = os.path.join(working_dir, entry, "src")
-            if os.path.isdir(src) and src not in sys.path:
-                sys.path.insert(0, src)
-                logger.debug("Workspace root feature src added: %s", src)
+            if src_root not in sys.path:
+                sys.path.insert(0, src_root)
+                logger.debug("Declared feature src added: %s", src_root)
 
     @staticmethod
     def _import_namespaces(orgs: list[str]) -> None:
