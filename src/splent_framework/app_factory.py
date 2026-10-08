@@ -55,6 +55,10 @@ _PIPELINE = [
     ),
     ("locale", lambda app, **kw: LocaleManager(app)),
     ("jinja_context", lambda app, **kw: JinjaManager(app, kw.get("context", {}))),
+    # Before the features, so a feature that needs to exempt an endpoint (a
+    # token-authenticated API) finds CSRFProtect in app.extensions while it
+    # loads. Only created here; it is bound to the app in the last step.
+    ("csrf_prepare", lambda app, **kw: CSRFManager.prepare(app)),
     (
         "features",
         lambda app, **kw: FeatureManager(
@@ -62,9 +66,9 @@ _PIPELINE = [
         ).register_features(),
     ),
     ("sessions", lambda app, **kw: SessionManager(app)),
-    # After the session, because the token is bound to it, and after the
-    # features, so a feature that needs to exempt an endpoint has already
-    # registered it.
+    # Last, after the features and the session: a session feature may set
+    # the cookie keys this step defaults (SameSite, HttpOnly). Binds the
+    # instance prepared before the features, with their exemptions.
     ("csrf", lambda app, **kw: CSRFManager(app)),
 ]
 

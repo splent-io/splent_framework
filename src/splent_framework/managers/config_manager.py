@@ -38,6 +38,28 @@ def resolve_config_name(config_name: str | None = None) -> str:
     return "development"
 
 
+def import_product_module(splent_app: str, module: str):
+    """Import ``<splent_app>.<module>``, or None when the product has none.
+
+    Only the module itself (or the product package) being absent counts as
+    "none". A ModuleNotFoundError raised by an import inside the module is
+    a broken product, not a missing file: falling back to the framework
+    defaults then would hide it, and in production run the site on the
+    defaults (insecure cookies, no trusted proxies). That is re-raised as a
+    RuntimeError naming the dependency that is missing.
+    """
+    qualified = f"{splent_app}.{module}"
+    try:
+        return importlib.import_module(qualified)
+    except ModuleNotFoundError as exc:
+        if exc.name in (splent_app, qualified):
+            return None
+        raise RuntimeError(
+            f"Product module '{qualified}' exists but could not be imported "
+            f"because it needs '{exc.name}', which is not installed."
+        ) from exc
+
+
 class ConfigManager:
     def __init__(self, app):
         self.app = app
@@ -53,22 +75,25 @@ class ConfigManager:
         config_name = resolve_config_name(config_name)
         splent_app = os.getenv("SPLENT_APP", "splent_app")
 
-        try:
-            config_module = importlib.import_module(f"{splent_app}.config")
-        except ModuleNotFoundError:
+        config_module = import_product_module(splent_app, "config")
+        if config_module is None:
             from splent_framework.configuration import default_config as config_module
 
             logger.warning(
                 "No product config.py found for '%s', using SPLENT default config.",
                 splent_app,
             )
+            source = "framework default"
+        else:
+            source = f"product ({splent_app})"
 
         config_class_name = f"{config_name.capitalize()}Config"
         config_class = getattr(config_module, config_class_name, None)
 
         if config_class is None:
             raise RuntimeError(
-                f"Could not find class '{config_class_name}' in '{splent_app}.config'"
+                f"Could not find class '{config_class_name}' in "
+                f"'{config_module.__name__}'"
             )
 
         config_instance = config_class()
@@ -81,11 +106,12 @@ class ConfigManager:
 
         self.app.config.from_mapping(config_data)
 
-        # Trace: mark all product-level config keys
+        # Trace: mark every key with where it came from, the product's
+        # config.py or the framework defaults it fell back to.
         trace = self.app.extensions.setdefault("splent_config_trace", {})
         for key, value in config_data.items():
             trace[key] = {
                 "value": value,
-                "source": f"product ({splent_app})",
+                "source": source,
                 "action": "set",
             }

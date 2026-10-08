@@ -24,17 +24,50 @@ the testing configuration uses.
 
 import logging
 
+from flask import Blueprint, current_app, has_app_context
 from flask_wtf.csrf import CSRFProtect
 
 logger = logging.getLogger(__name__)
 
-_csrf: CSRFProtect | None = None
+# Views exempted with no app to resolve, the decorator form run at import
+# time. Only identifiers are kept, never a CSRFProtect: each app's own
+# instance picks them up when it is created and again when it is bound.
+_pending_exemptions: list = []
+
+
+def _view_identifier(view):
+    """What flask_wtf matches an exemption on: a blueprint, or module.name."""
+    if isinstance(view, (Blueprint, str)):
+        return view
+    return ".".join((view.__module__, view.__name__))
 
 
 class CSRFManager:
-    def __init__(self, app):
-        global _csrf
+    """Registers CSRFProtect in two steps of the app factory.
 
+    ``prepare`` runs before the features load and puts an unbound
+    CSRFProtect in ``app.extensions["splent_csrf"]``, so a feature can
+    exempt a token-authenticated endpoint from ``init_feature``. The
+    constructor runs last, after the features and the session, and binds
+    that same instance to the app. An exemption only adds to sets that
+    flask_wtf reads on every request, so what was recorded before binding
+    still applies.
+    """
+
+    @staticmethod
+    def prepare(app) -> CSRFProtect | None:
+        """Create this app's CSRFProtect, unbound, if the check is on."""
+        if not app.config.get("WTF_CSRF_ENABLED", True):
+            return None
+        csrf = app.extensions.get("splent_csrf")
+        if csrf is None:
+            csrf = CSRFProtect()
+            app.extensions["splent_csrf"] = csrf
+        for view in _pending_exemptions:
+            csrf.exempt(view)
+        return csrf
+
+    def __init__(self, app):
         # The cookie the session rides in. SameSite=Lax means a browser
         # will not attach it to a cross-site POST at all, which stops the
         # attack one step earlier than the token does; the token stays
@@ -56,19 +89,32 @@ class CSRFManager:
             logger.debug("CSRF protection is off for this configuration")
             return
 
-        _csrf = CSRFProtect(app)
-        app.extensions["splent_csrf"] = _csrf
+        # The instance prepared before the features, carrying whatever they
+        # exempted. Created here when the manager is used on its own.
+        CSRFManager.prepare(app).init_app(app)
         logger.debug("CSRF protection registered")
 
 
-def exempt(view):
+def exempt(view, app=None):
     """Take one view out of the check.
 
     For an endpoint that is authenticated by something other than a session
     cookie, a token-authenticated API, where a CSRF token means nothing and
     a browser's ambient credentials are not what admits the caller. Nothing
     that a session can reach should use this.
+
+    The exemption goes to ``app``, or to the current app when there is an
+    app context. With neither, as a decorator at import time, it is kept
+    and applied to each app's CSRFProtect when that app creates or binds it.
     """
-    if _csrf is None:
+    if app is None and has_app_context():
+        app = current_app._get_current_object()
+    if app is None:
+        identifier = _view_identifier(view)
+        if identifier not in _pending_exemptions:
+            _pending_exemptions.append(identifier)
         return view
-    return _csrf.exempt(view)
+    csrf = CSRFManager.prepare(app)
+    if csrf is not None:
+        csrf.exempt(view)
+    return view
