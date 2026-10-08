@@ -1,6 +1,7 @@
 from typing import Any, Generic, NoReturn, TypeVar
 
 from sqlalchemy import func, select
+from sqlalchemy.sql.elements import ClauseElement
 
 from splent_framework.db import db
 
@@ -24,8 +25,26 @@ class BaseRepository(Generic[T]):
     def get_by_id(self, id: int) -> T | None:
         return self.session.get(self.model, id)
 
+    def _column_equals(self, column_name: str, value: Any) -> ClauseElement:
+        """Build ``model.<column_name> == value`` as a SQL expression.
+
+        A class constant, ``__tablename__`` or a method compares as a plain
+        Python bool, and ``where(True)`` matches every row (so
+        delete_by_column would empty the table). Anything that does not yield
+        a SQL expression is rejected. Columns, relationships and hybrid
+        properties keep working.
+        """
+        attr = getattr(self.model, column_name, None)
+        expr = attr == value if attr is not None else None
+        if not isinstance(expr, ClauseElement):
+            raise ValueError(
+                f"{self.model.__name__}.{column_name} is not a mapped column "
+                "and cannot be used to filter rows."
+            )
+        return expr
+
     def get_by_column(self, column_name: str, value: Any) -> list[T]:
-        stmt = select(self.model).where(getattr(self.model, column_name) == value)
+        stmt = select(self.model).where(self._column_equals(column_name, value))
         return list(self.session.scalars(stmt).all())
 
     def get_or_404(self, id: int) -> T | NoReturn:

@@ -14,6 +14,7 @@
 # the same owner_feature twice overrides (refinement semantics).
 
 import os
+import unicodedata
 from urllib.parse import quote
 
 from flask import abort, current_app, send_file
@@ -86,6 +87,25 @@ def safe_content_type(mimetype: str) -> tuple[str, str]:
     return "application/octet-stream", "attachment"
 
 
+def _disposition_params(download_name: str) -> dict[str, str]:
+    """Content-Disposition filename parameters, the way send_file builds them.
+
+    WSGI headers must encode as latin-1, so a non-ASCII name gets an ASCII
+    fallback in ``filename`` plus the exact name in ``filename*`` (RFC 5987).
+    """
+    if not download_name:
+        return {}
+    try:
+        download_name.encode("ascii")
+    except UnicodeEncodeError:
+        simple = unicodedata.normalize("NFKD", download_name)
+        simple = simple.encode("ascii", "ignore").decode("ascii")
+        # safe = RFC 5987 attr-char
+        quoted = quote(download_name, safe="!#$&+-.^_`|~")
+        return {"filename": simple, "filename*": f"UTF-8''{quoted}"}
+    return {"filename": download_name}
+
+
 def send_protected_file(
     abs_path: str, base_dir: str, mimetype: str = "", download_name: str = ""
 ):
@@ -115,7 +135,7 @@ def send_protected_file(
         )
         response.headers["Content-Type"] = content_type
         response.headers["Content-Disposition"] = dump_options_header(
-            disposition, {"filename": download_name} if download_name else {}
+            disposition, _disposition_params(download_name)
         )
     else:
         response = send_file(
