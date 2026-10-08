@@ -13,9 +13,12 @@ def get_features_from_pyproject(env: str | None = None) -> list[str]:
 
     Args:
         env: ``"dev"``, ``"prod"``, or ``None``. When None, reads ``SPLENT_ENV``.
+            Long aliases (``production``, ``development``) are accepted, the
+            same way ConfigManager reads SPLENT_ENV.
 
     Returns [] if pyproject.toml does not exist.
-    Raises RuntimeError if the TOML is malformed.
+    Raises RuntimeError if the TOML is malformed, ValueError if a feature
+    list is not a list or one package is declared with two versions.
     """
     if env is None:
         env = os.getenv("SPLENT_ENV")

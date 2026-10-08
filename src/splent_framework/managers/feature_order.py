@@ -166,6 +166,23 @@ class FeatureLoadOrderResolver:
             (i, entry, self._parser.parse(entry).name)
             for i, entry in enumerate(features_raw)
         ]
+        # The graph is keyed by package name, so one feature declared twice
+        # (two spellings, or two versions) would collapse into one node and
+        # surface below as a cycle with no members. Report it as what it is.
+        entries_by_pkg: dict[str, list[str]] = {}
+        for _, entry, pkg in parsed:
+            entries_by_pkg.setdefault(pkg, []).append(entry)
+        duplicates = {p: e for p, e in entries_by_pkg.items() if len(e) > 1}
+        if duplicates:
+            details = "; ".join(
+                f"{pkg} is declared more than once: {entries}"
+                for pkg, entries in duplicates.items()
+            )
+            raise FeatureError(
+                f"Duplicate features in the product: {details}. "
+                "Keep one entry per feature in pyproject.toml."
+            )
+
         pkg_to_index: dict[str, int] = {pkg: i for i, _, pkg in parsed}
 
         # Build reverse lookup: package_name → UVL short name (for error messages)

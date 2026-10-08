@@ -182,18 +182,29 @@ def resolve_product_uvl(product_dir: str, workspace: str | None = None) -> str |
         )
         if found:
             return found
-        # Runtime survives without the model: the order resolver falls back
-        # to pyproject order, which a pinned product already ships correct.
-        # The commands that truly need the model (validate, configure, spl:*)
-        # report their own error when it is missing, so debug level only.
-        logger.debug(
-            "UVL not found for SPL '%s'. Run: splent spl:fetch %s",
-            spl_name,
-            spl_name,
-        )
 
     uvl_cfg = reader.uvl_config
     uvl_file = uvl_cfg.get("file") if isinstance(uvl_cfg, dict) else None
-    if not uvl_file:
-        return None
-    return os.path.join(product_dir, "uvl", uvl_file)
+    legacy = os.path.join(product_dir, "uvl", uvl_file) if uvl_file else None
+
+    if spl_name and isinstance(spl_name, str):
+        if legacy and os.path.isfile(legacy):
+            logger.debug(
+                "SPL '%s' not on disk; using the product's copy %s", spl_name, legacy
+            )
+        else:
+            # Runtime survives without the model, but features (and their
+            # migrations) then load in pyproject.toml order, which need not
+            # respect the UVL constraints. A built image ships neither the
+            # SPL working copy nor .splent_cache, so say it at WARNING: the
+            # product would otherwise run in a different order than in dev.
+            logger.warning(
+                "UVL model for SPL '%s' not found; features load in "
+                "pyproject.toml order, which may not respect the UVL "
+                "constraints. Run 'splent spl:fetch %s', or ship the model "
+                "as <product>/uvl/<file> named by [tool.splent.uvl].file.",
+                spl_name,
+                spl_name,
+            )
+
+    return legacy

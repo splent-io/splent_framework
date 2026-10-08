@@ -49,67 +49,123 @@ class RefinementConfig:
 
 
 def parse_extensible(raw: dict) -> ExtensibleContract:
-    """Parse [tool.splent.contract.extensible] from pyproject.toml data."""
+    """Parse [tool.splent.contract.extensible] from pyproject.toml data.
+
+    Raises ValueError naming the key path when the declaration has the wrong
+    shape, so the caller can report it against the feature.
+    """
     if not raw:
         return ExtensibleContract()
+    if not isinstance(raw, dict):
+        raise ValueError(
+            f"contract.extensible must be a table, got {type(raw).__name__}"
+        )
+
+    routes = raw.get("routes", False)
+    if not isinstance(routes, bool):
+        raise ValueError(
+            "contract.extensible.routes must be true or false, "
+            f"got {type(routes).__name__}"
+        )
 
     return ExtensibleContract(
-        services=_list(raw.get("services")),
-        templates=_list(raw.get("templates")),
-        models=_list(raw.get("models")),
-        hooks=_list(raw.get("hooks")),
-        routes=bool(raw.get("routes", False)),
+        services=_list(raw.get("services"), "contract.extensible.services"),
+        templates=_list(raw.get("templates"), "contract.extensible.templates"),
+        models=_list(raw.get("models"), "contract.extensible.models"),
+        hooks=_list(raw.get("hooks"), "contract.extensible.hooks"),
+        routes=routes,
     )
 
 
 def parse_refinement(raw: dict) -> RefinementConfig | None:
     """Parse [tool.splent.refinement] from pyproject.toml data.
 
-    Returns None if the feature does not declare any refinement.
+    Returns None if the feature does not declare any refinement. Raises
+    ValueError naming the key path (for example
+    ``refinement.extends.models[0] is missing "mixin"``) when the
+    declaration has the wrong shape.
     """
+    if not isinstance(raw, dict):
+        raise ValueError(f"refinement must be a table, got {type(raw).__name__}")
+
     refines = raw.get("refines")
+    overrides = _table(raw.get("overrides"), "refinement.overrides")
+    extends = _table(raw.get("extends"), "refinement.extends")
     if not refines:
+        if any(overrides.values()) or any(extends.values()):
+            raise ValueError(
+                'refinement declares overrides or extends but no "refines"'
+            )
         return None
+    if not isinstance(refines, str):
+        raise ValueError(
+            "refinement.refines must be a string naming the base feature, "
+            f"got {type(refines).__name__}"
+        )
 
-    overrides = raw.get("overrides", {})
-    extends = raw.get("extends", {})
+    def overrides_of(key: str) -> list[RefinementOverride]:
+        path = f"refinement.overrides.{key}"
+        return [
+            RefinementOverride(
+                target=_required(o, "target", f"{path}[{i}]"),
+                replacement=o.get("replacement", ""),
+            )
+            for i, o in enumerate(_list_of_dicts(overrides.get(key), path))
+        ]
 
+    models_path = "refinement.extends.models"
+    routes_path = "refinement.extends.routes"
     return RefinementConfig(
         refines=refines,
-        overrides_services=[
-            RefinementOverride(target=o["target"], replacement=o.get("replacement", ""))
-            for o in _list_of_dicts(overrides.get("services"))
-        ],
-        overrides_templates=[
-            RefinementOverride(target=o["target"], replacement=o.get("replacement", ""))
-            for o in _list_of_dicts(overrides.get("templates"))
-        ],
-        overrides_hooks=[
-            RefinementOverride(target=o["target"], replacement=o.get("replacement", ""))
-            for o in _list_of_dicts(overrides.get("hooks"))
-        ],
+        overrides_services=overrides_of("services"),
+        overrides_templates=overrides_of("templates"),
+        overrides_hooks=overrides_of("hooks"),
         extends_models=[
-            RefinementModelExtension(target=o["target"], mixin=o["mixin"])
-            for o in _list_of_dicts(extends.get("models"))
+            RefinementModelExtension(
+                target=_required(o, "target", f"{models_path}[{i}]"),
+                mixin=_required(o, "mixin", f"{models_path}[{i}]"),
+            )
+            for i, o in enumerate(_list_of_dicts(extends.get("models"), models_path))
         ],
         adds_routes=[
-            RefinementRouteAddition(blueprint=o["blueprint"], module=o["module"])
-            for o in _list_of_dicts(extends.get("routes"))
+            RefinementRouteAddition(
+                blueprint=_required(o, "blueprint", f"{routes_path}[{i}]"),
+                module=_required(o, "module", f"{routes_path}[{i}]"),
+            )
+            for i, o in enumerate(_list_of_dicts(extends.get("routes"), routes_path))
         ],
     )
 
 
-def _list(val) -> list[str]:
+def _table(val, path: str) -> dict:
+    if val is None:
+        return {}
+    if not isinstance(val, dict):
+        raise ValueError(f"{path} must be a table, got {type(val).__name__}")
+    return val
+
+
+def _required(item: dict, key: str, path: str) -> str:
+    value = item.get(key)
+    if value is None or value == "":
+        raise ValueError(f'{path} is missing "{key}"')
+    return value
+
+
+def _list(val, path: str) -> list[str]:
     if val is None:
         return []
     if isinstance(val, list):
         return [str(x) for x in val]
-    return []
+    raise ValueError(f"{path} must be a list, got {type(val).__name__}")
 
 
-def _list_of_dicts(val) -> list[dict]:
+def _list_of_dicts(val, path: str) -> list[dict]:
     if val is None:
         return []
-    if isinstance(val, list):
-        return [x for x in val if isinstance(x, dict)]
-    return []
+    if not isinstance(val, list):
+        raise ValueError(f"{path} must be a list of tables, got {type(val).__name__}")
+    for i, item in enumerate(val):
+        if not isinstance(item, dict):
+            raise ValueError(f"{path}[{i}] must be a table, got {type(item).__name__}")
+    return val

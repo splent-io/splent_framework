@@ -36,6 +36,19 @@ doi = "10.5281/zenodo.123"
 file = "my_app.uvl"
 """
 
+# The layout the CLI writes: features under [tool.splent].
+TOOL_SPLENT_PYPROJECT = """\
+[project]
+name = "my_app"
+version = "1.2.3"
+
+[tool.splent]
+features = [
+    "splent-io/splent_feature_auth@v1.0.0",
+    "splent-io/splent_feature_public@v1.0.0",
+]
+"""
+
 
 # ---------------------------------------------------------------------------
 # Constructor: direct path
@@ -129,12 +142,14 @@ class TestProjectProperties:
 
 
 class TestFeaturesProperty:
-    def test_returns_feature_list(self, tmp_path):
-        write_pyproject(tmp_path, FULL_PYPROJECT)
+    """[tool.splent].features, the layout the CLI writes."""
+
+    def test_features_property_reads_tool_splent_features(self, tmp_path):
+        write_pyproject(tmp_path, TOOL_SPLENT_PYPROJECT)
         features = PyprojectReader.for_product(str(tmp_path)).features
         assert features == [
-            "splent_feature_auth@v1.0.0",
-            "splent_feature_public@v1.0.0",
+            "splent-io/splent_feature_auth@v1.0.0",
+            "splent-io/splent_feature_public@v1.0.0",
         ]
 
     def test_returns_empty_list_when_key_absent(self, tmp_path):
@@ -142,23 +157,68 @@ class TestFeaturesProperty:
         assert PyprojectReader.for_product(str(tmp_path)).features == []
 
     def test_returns_empty_list_for_empty_array(self, tmp_path):
-        write_pyproject(tmp_path, "[project.optional-dependencies]\nfeatures = []\n")
+        write_pyproject(tmp_path, "[tool.splent]\nfeatures = []\n")
         assert PyprojectReader.for_product(str(tmp_path)).features == []
 
     def test_strips_whitespace_from_entries(self, tmp_path):
+        write_pyproject(
+            tmp_path, '[tool.splent]\nfeatures = ["  auth  ", " public "]\n'
+        )
+        assert PyprojectReader.for_product(str(tmp_path)).features == ["auth", "public"]
+
+    def test_skips_blank_entries(self, tmp_path):
+        write_pyproject(tmp_path, '[tool.splent]\nfeatures = ["auth", "", "  "]\n')
+        assert PyprojectReader.for_product(str(tmp_path)).features == ["auth"]
+
+    def test_raises_when_features_not_a_list(self, tmp_path):
+        write_pyproject(tmp_path, '[tool.splent]\nfeatures = "not-a-list"\n')
+        with pytest.raises(
+            ValueError, match=r"\[tool\.splent\.features\].*must be a list"
+        ):
+            PyprojectReader.for_product(str(tmp_path)).features
+
+    def test_dev_and_prod_lists_follow_the_same_rules(self, tmp_path):
+        write_pyproject(
+            tmp_path,
+            "[tool.splent]\n"
+            'features_dev = [" debug ", ""]\n'
+            'features_prod = "monitor"\n',
+        )
+        reader = PyprojectReader.for_product(str(tmp_path))
+        assert reader.features_dev == ["debug"]
+        with pytest.raises(ValueError, match="features_prod"):
+            reader.features_prod
+
+
+class TestLegacyFeaturesProperty:
+    """Legacy [project.optional-dependencies].features, still read as a fallback."""
+
+    def test_legacy_optional_dependencies_features_still_read(self, tmp_path):
+        write_pyproject(tmp_path, FULL_PYPROJECT)
+        features = PyprojectReader.for_product(str(tmp_path)).features
+        assert features == [
+            "splent_feature_auth@v1.0.0",
+            "splent_feature_public@v1.0.0",
+        ]
+
+    def test_legacy_returns_empty_list_for_empty_array(self, tmp_path):
+        write_pyproject(tmp_path, "[project.optional-dependencies]\nfeatures = []\n")
+        assert PyprojectReader.for_product(str(tmp_path)).features == []
+
+    def test_legacy_strips_whitespace_from_entries(self, tmp_path):
         write_pyproject(
             tmp_path,
             '[project.optional-dependencies]\nfeatures = ["  auth  ", " public "]\n',
         )
         assert PyprojectReader.for_product(str(tmp_path)).features == ["auth", "public"]
 
-    def test_skips_blank_entries(self, tmp_path):
+    def test_legacy_skips_blank_entries(self, tmp_path):
         write_pyproject(
             tmp_path, '[project.optional-dependencies]\nfeatures = ["auth", "", "  "]\n'
         )
         assert PyprojectReader.for_product(str(tmp_path)).features == ["auth"]
 
-    def test_raises_when_features_not_a_list(self, tmp_path):
+    def test_legacy_raises_when_features_not_a_list(self, tmp_path):
         write_pyproject(
             tmp_path, '[project.optional-dependencies]\nfeatures = "not-a-list"\n'
         )

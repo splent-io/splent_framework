@@ -6,6 +6,7 @@ Covers:
 - Returns [] when pyproject.toml does not exist
 - Returns [] when [project.optional-dependencies] key is missing
 - Raises RuntimeError on malformed TOML (not silent swallow)
+- Reads [tool.splent] (the layout the CLI writes) and merges the SPLENT_ENV list
 """
 
 import pytest
@@ -25,7 +26,51 @@ def app_dir(tmp_path):
     return d
 
 
-class TestGetFeaturesFromPyproject:
+class TestGetFeaturesFromToolSplent:
+    """[tool.splent] layout, the one the CLI writes."""
+
+    def test_returns_features_list(self, app_dir, monkeypatch):
+        monkeypatch.delenv("SPLENT_ENV", raising=False)
+        (app_dir / "pyproject.toml").write_text(
+            "[tool.splent]\n"
+            'features = ["splent-io/splent_feature_auth@v1.0.0", " splent-io/splent_feature_public@v1.0.0 ", ""]\n'
+        )
+        assert get_features_from_pyproject() == [
+            "splent-io/splent_feature_auth@v1.0.0",
+            "splent-io/splent_feature_public@v1.0.0",
+        ]
+
+    def test_returns_empty_list_for_empty_features(self, app_dir, monkeypatch):
+        monkeypatch.delenv("SPLENT_ENV", raising=False)
+        (app_dir / "pyproject.toml").write_text("[tool.splent]\nfeatures = []\n")
+        assert get_features_from_pyproject() == []
+
+    def test_raises_when_features_not_a_list(self, app_dir):
+        (app_dir / "pyproject.toml").write_text('[tool.splent]\nfeatures = "auth"\n')
+        with pytest.raises(ValueError, match="must be a list"):
+            get_features_from_pyproject()
+
+    @pytest.mark.parametrize(
+        "env, extra",
+        [
+            ("dev", "splent-io/splent_feature_debug"),
+            ("prod", "splent-io/splent_feature_monitor"),
+        ],
+    )
+    def test_merges_the_splent_env_list(self, app_dir, monkeypatch, env, extra):
+        monkeypatch.setenv("SPLENT_ENV", env)
+        (app_dir / "pyproject.toml").write_text(
+            "[tool.splent]\n"
+            'features = ["splent-io/splent_feature_auth"]\n'
+            'features_dev = ["splent-io/splent_feature_debug"]\n'
+            'features_prod = ["splent-io/splent_feature_monitor"]\n'
+        )
+        assert get_features_from_pyproject() == ["splent-io/splent_feature_auth", extra]
+
+
+class TestGetFeaturesFromLegacyLayout:
+    """Legacy [project.optional-dependencies].features, still read as a fallback."""
+
     def test_returns_features_list(self, app_dir):
         (app_dir / "pyproject.toml").write_text(
             "[project.optional-dependencies]\n"

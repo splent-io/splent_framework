@@ -20,6 +20,9 @@ class RefinementEntry:
     target: str  # e.g. "AuthenticationService", "auth/login_form.html"
     replacement: str = ""  # e.g. "AuthenticationService2FA", "" for hooks
     action: str = "override"  # "override", "extend", "replace", "add"
+    # Import name of the refiner package, e.g. "splent_io.splent_feature_auth_2fa".
+    # Empty when the entry was built without one (older callers).
+    refiner_import: str = ""
 
 
 class RefinementRegistry:

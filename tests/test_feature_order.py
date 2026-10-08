@@ -219,7 +219,47 @@ class TestCycleDetection:
         with pytest.raises(FeatureError) as exc_info:
             RESOLVER.resolve(features, uvl)
         msg = str(exc_info.value)
-        assert "a" in msg or "b" in msg
+        # The fixed text contains the letters "a" and "b", so assert the
+        # exact list of UVL short names and the hint, not single letters.
+        assert "among features: ['a', 'b']." in msg
+        assert "Review the 'constraints' section in your .uvl file." in msg
+
+    def test_error_message_names_only_the_features_in_the_cycle(self, tmp_path):
+        uvl = write_uvl(
+            tmp_path,
+            CYCLIC_UVL.replace(
+                "constraints",
+                "\t\toptional\n\t\t\tc {package 'feature_c'}\nconstraints",
+            ),
+        )
+        features = ["feature_c@v1.0.0", "feature_a@v1.0.0", "feature_b@v1.0.0"]
+        with pytest.raises(FeatureError) as exc_info:
+            RESOLVER.resolve(features, uvl)
+        assert "among features: ['a', 'b']." in str(exc_info.value)
+
+
+# ---------------------------------------------------------------------------
+# Duplicate package names (P14-08)
+# ---------------------------------------------------------------------------
+
+
+class TestDuplicatePackages:
+    def test_duplicate_package_reports_duplicate_not_cycle(self, tmp_path):
+        """Two spellings of one feature used to collapse into one graph node
+        and surface as 'Circular dependency detected among features: []'."""
+        uvl = write_uvl(tmp_path, SAMPLE_UVL)
+        features = [
+            "splent-io/splent_feature_auth@v1.0.0",
+            "splent-io/splent_feature_profile@v1.0.0",
+            "splent_io/splent_feature_auth",
+        ]
+        with pytest.raises(FeatureError) as exc_info:
+            RESOLVER.resolve(features, uvl)
+        msg = str(exc_info.value)
+        assert "Circular" not in msg
+        assert "splent_feature_auth is declared more than once" in msg
+        assert "'splent-io/splent_feature_auth@v1.0.0'" in msg
+        assert "'splent_io/splent_feature_auth'" in msg
 
 
 # ---------------------------------------------------------------------------

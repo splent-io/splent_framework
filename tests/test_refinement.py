@@ -316,3 +316,132 @@ class TestValidator:
         )
         assert len(errors) == 1
         assert "does not declare it as extensible" in errors[0]
+
+
+# ── Shape errors (P16-10) ─────────────────────────────────────────────────────
+#
+# A malformed declaration used to crash startup with a bare KeyError,
+# TypeError or AttributeError that named neither the feature nor the key.
+# The parser now raises ValueError with the key path below [tool.splent],
+# which the FeatureManager reports in "Refinement validation failed:".
+
+
+class TestParseRefinementShapeErrors:
+    def _raises(self, raw, message):
+        import pytest
+
+        with pytest.raises(ValueError) as exc_info:
+            parse_refinement(raw)
+        assert str(exc_info.value) == message
+
+    def test_refinement_not_a_table(self):
+        self._raises(["x"], "refinement must be a table, got list")
+
+    def test_refines_must_be_a_string(self):
+        self._raises(
+            {"refines": ["splent_feature_auth"]},
+            "refinement.refines must be a string naming the base feature, got list",
+        )
+
+    def test_overrides_without_refines(self):
+        self._raises(
+            {"overrides": {"templates": [{"target": "a.html"}]}},
+            'refinement declares overrides or extends but no "refines"',
+        )
+
+    def test_overrides_not_a_table(self):
+        self._raises(
+            {"refines": "base", "overrides": [1]},
+            "refinement.overrides must be a table, got list",
+        )
+
+    def test_extends_not_a_table(self):
+        self._raises(
+            {"refines": "base", "extends": "models"},
+            "refinement.extends must be a table, got str",
+        )
+
+    def test_category_not_a_list(self):
+        self._raises(
+            {"refines": "base", "overrides": {"templates": "a.html"}},
+            "refinement.overrides.templates must be a list of tables, got str",
+        )
+
+    def test_item_not_a_table(self):
+        self._raises(
+            {"refines": "base", "overrides": {"services": [{"target": "S"}, "T"]}},
+            "refinement.overrides.services[1] must be a table, got str",
+        )
+
+    def test_override_missing_target(self):
+        self._raises(
+            {"refines": "base", "overrides": {"templates": [{"replacement": "x"}]}},
+            'refinement.overrides.templates[0] is missing "target"',
+        )
+
+    def test_model_missing_mixin(self):
+        self._raises(
+            {"refines": "base", "extends": {"models": [{"target": "User"}]}},
+            'refinement.extends.models[0] is missing "mixin"',
+        )
+
+    def test_route_missing_module(self):
+        self._raises(
+            {"refines": "base", "extends": {"routes": [{"blueprint": "auth"}]}},
+            'refinement.extends.routes[0] is missing "module"',
+        )
+
+    def test_route_missing_blueprint(self):
+        self._raises(
+            {"refines": "base", "extends": {"routes": [{"module": "r"}]}},
+            'refinement.extends.routes[0] is missing "blueprint"',
+        )
+
+
+class TestParseExtensibleShapeErrors:
+    def _raises(self, raw, message):
+        import pytest
+
+        with pytest.raises(ValueError) as exc_info:
+            parse_extensible(raw)
+        assert str(exc_info.value) == message
+
+    def test_not_a_table(self):
+        self._raises(["services"], "contract.extensible must be a table, got list")
+
+    def test_list_key_not_a_list(self):
+        self._raises(
+            {"templates": "a.html"},
+            "contract.extensible.templates must be a list, got str",
+        )
+
+    def test_routes_not_a_bool(self):
+        self._raises(
+            {"routes": "false"},
+            "contract.extensible.routes must be true or false, got str",
+        )
+
+
+class TestRefinementEntryRefinerImport:
+    def test_defaults_to_empty_and_stays_frozen(self):
+        import dataclasses
+
+        import pytest
+
+        entry = RefinementEntry(
+            refiner="r", base="b", category="model", target="User", replacement="M"
+        )
+        assert entry.refiner_import == ""
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            entry.refiner_import = "x"
+
+    def test_carries_the_refiner_import_name(self):
+        entry = RefinementEntry(
+            refiner="splent_feature_x",
+            base="b",
+            category="model",
+            target="User",
+            replacement="M",
+            refiner_import="my_org.splent_feature_x",
+        )
+        assert entry.refiner_import == "my_org.splent_feature_x"

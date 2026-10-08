@@ -31,6 +31,52 @@ import tomllib
 
 logger = logging.getLogger(__name__)
 
+# SPLENT_ENV aliases, the same table ConfigManager uses to pick the Flask
+# profile (managers/config_manager._PROFILE_BY_ENV), so the value that selects
+# ProductionConfig also selects features_prod.
+_ENV_ALIASES = {
+    "dev": "dev",
+    "development": "dev",
+    "prod": "prod",
+    "production": "prod",
+    "test": "test",
+    "testing": "test",
+}
+
+# Org used by an entry that names none ("splent_feature_auth@v1.0.0"), as in
+# managers.feature_loader.FeatureEntryParser.
+_DEFAULT_ORG = "splent-io"
+
+
+def normalize_splent_env(value: str | None) -> str | None:
+    """Return the canonical SPLENT_ENV (``dev``, ``prod``, ``test``) or None.
+
+    The value is stripped and lowercased, and the long aliases
+    (``development``, ``production``, ``testing``) map to the short form.
+    An unknown value is returned lowercased, so ``features_<value>`` is read
+    as before; an empty value is None (base features only).
+    """
+    if value is None:
+        return None
+    env = value.strip().lower()
+    if not env:
+        return None
+    return _ENV_ALIASES.get(env, env)
+
+
+def _feature_identity(entry: str) -> tuple[tuple[str, str], str | None]:
+    """Return ``((org, name), version)`` for a feature entry.
+
+    The org is normalised the way the CLI does it ('-' and '.' become '_'),
+    so "splent-io/x", "splent_io/x" and "x" are the same feature.
+    """
+    org, sep, rest = entry.partition("/")
+    if not sep:
+        org, rest = _DEFAULT_ORG, entry
+    name, at, version = rest.partition("@")
+    org_safe = org.replace("-", "_").replace(".", "_")
+    return (org_safe, name), (version if at else None)
+
 
 class PyprojectReader:
     """Read-only access to the contents of a pyproject.toml file."""
@@ -125,17 +171,35 @@ class PyprojectReader:
     def features_for_env(self, env: str | None = None) -> list[str]:
         """Return merged feature list: base + env-specific (deduplicated).
 
+        Entries are deduplicated by feature identity (normalised org and
+        package name), keeping the first spelling. The same package declared
+        with two different versions raises ValueError naming both entries.
+
         Args:
-            env: ``"dev"``, ``"prod"``, or ``None`` (base only).
+            env: ``"dev"``, ``"prod"``, ``"test"``, one of their long aliases
+                (see :func:`normalize_splent_env`), or ``None`` (base only).
         """
-        base = list(self.features)
+        entries = list(self.features)
+        env = normalize_splent_env(env)
         if env:
-            seen = set(base)
-            for f in self._read_feature_list(f"features_{env}"):
-                if f not in seen:
-                    base.append(f)
-                    seen.add(f)
-        return base
+            entries += self._read_feature_list(f"features_{env}")
+
+        merged: list[str] = []
+        seen: dict[tuple[str, str], tuple[str, str | None]] = {}
+        for entry in entries:
+            identity, version = _feature_identity(entry)
+            if identity in seen:
+                first, first_version = seen[identity]
+                if version != first_version:
+                    raise ValueError(
+                        f"Feature {identity[1]} is declared twice with different "
+                        f"versions in {self._path}: {first!r} and {entry!r}. "
+                        "Keep one entry."
+                    )
+                continue
+            seen[identity] = (entry, version)
+            merged.append(entry)
+        return merged
 
     # ── [tool.splent] ─────────────────────────────────────────────────────
 

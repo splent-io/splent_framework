@@ -231,6 +231,59 @@ class TestResolveProductUvl:
 
 
 # ---------------------------------------------------------------------------
+# P14-07: a product that names its SPL but has no model on disk (a built
+# image ships neither the SPL working copy nor .splent_cache) loads features
+# in pyproject order. That has to be visible at WARNING, not debug.
+# ---------------------------------------------------------------------------
+
+
+class TestMissingModelWarning:
+    LOGGER = "splent_framework.utils.uvl_resolver"
+
+    def _warnings(self, caplog):
+        return [
+            r.getMessage()
+            for r in caplog.records
+            if r.name == self.LOGGER and r.levelname == "WARNING"
+        ]
+
+    def test_warns_when_spl_set_and_no_model_found(self, tmp_path, caplog):
+        product = write_product(tmp_path, spl="cms_spl")
+        caplog.set_level("DEBUG", logger=self.LOGGER)
+        assert resolve_product_uvl(str(product), str(tmp_path)) is None
+        warnings = self._warnings(caplog)
+        assert len(warnings) == 1
+        assert "cms_spl" in warnings[0]
+        assert "pyproject.toml order" in warnings[0]
+
+    def test_warns_when_legacy_file_is_missing_too(self, tmp_path, caplog):
+        product = write_product(tmp_path, spl="cms_spl", legacy_file="app.uvl")
+        caplog.set_level("DEBUG", logger=self.LOGGER)
+        resolve_product_uvl(str(product), str(tmp_path))
+        assert len(self._warnings(caplog)) == 1
+
+    def test_no_warning_when_legacy_file_ships_with_the_product(self, tmp_path, caplog):
+        product = write_product(tmp_path, spl="cms_spl", legacy_file="cms_spl.uvl")
+        expected = write_uvl(product / "uvl")
+        caplog.set_level("DEBUG", logger=self.LOGGER)
+        assert resolve_product_uvl(str(product), str(tmp_path)) == expected
+        assert self._warnings(caplog) == []
+
+    def test_no_warning_when_model_found(self, tmp_path, caplog):
+        write_uvl(tmp_path / "splent_spl_cms")
+        product = write_product(tmp_path, spl="cms_spl")
+        caplog.set_level("DEBUG", logger=self.LOGGER)
+        resolve_product_uvl(str(product), str(tmp_path))
+        assert self._warnings(caplog) == []
+
+    def test_no_warning_without_spl(self, tmp_path, caplog):
+        product = write_product(tmp_path)
+        caplog.set_level("DEBUG", logger=self.LOGGER)
+        resolve_product_uvl(str(product), str(tmp_path))
+        assert self._warnings(caplog) == []
+
+
+# ---------------------------------------------------------------------------
 # Call sites: feature load order and migration order follow the UVL
 # ---------------------------------------------------------------------------
 
