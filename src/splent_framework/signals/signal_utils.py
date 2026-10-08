@@ -21,8 +21,9 @@ logger = logging.getLogger(__name__)
 _splent_ns = Namespace()
 
 # Handlers that connected before their producer defined the signal, keyed by
-# signal name. Flushed by define_signal(), so feature load order doesn't matter
-# (a captcha provider can connect to "comment-submitting" before comments loads).
+# signal name, as (handler, listener_feature) pairs. Flushed by define_signal(),
+# so feature load order doesn't matter (a captcha provider can connect to
+# "comment-submitting" before comments loads).
 _pending: dict = {}
 
 
@@ -46,7 +47,8 @@ def define_signal(name: str, provider: str) -> NamedSignal:
     register_signal(name, signal, provider)
     # Flush handlers that connected before this signal was defined (a listener
     # feature that loaded before its producer). Load order is now irrelevant.
-    for fn in _pending.pop(name, []):
+    for fn, listener_feature in _pending.pop(name, []):
+        register_listener(name, listener_feature)
         signal.connect(fn)
     return signal
 
@@ -79,9 +81,9 @@ def connect_signal(signal_name: str, listener_feature: str):
             # Producer not loaded yet (or absent). Defer the connection: if the
             # producer's define_signal() runs later it flushes this handler. If
             # the producer is never installed, the handler simply never fires.
-            _pending.setdefault(signal_name, []).append(fn)
+            _pending.setdefault(signal_name, []).append((fn, listener_feature))
             logger.debug(
-                "Signal '%s' not defined yet — deferring handler %s.%s.",
+                "Signal '%s' not defined yet, deferring handler %s.%s.",
                 signal_name,
                 fn.__module__,
                 fn.__name__,

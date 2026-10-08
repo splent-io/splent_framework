@@ -95,13 +95,32 @@ def feature_workspace_no_migrations(tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-class TestGetFeatureMigrationDir:
-    def test_finds_migration_dir_via_filesystem(self, feature_workspace):
-        from splent_framework.managers.migration_manager import MigrationManager
+def _product_migrations(workspace, feat):
+    """Path of a feature's migrations/ through the product's features/ link."""
+    return os.path.abspath(
+        os.path.join(
+            str(workspace),
+            "test_app",
+            "features",
+            "splent_io",
+            f"{feat}@v1.0.0",
+            "src",
+            "splent_io",
+            feat,
+            "migrations",
+        )
+    )
 
-        result = MigrationManager.get_feature_migration_dir("splent_feature_auth")
-        assert result is not None
-        assert result.endswith("migrations")
+
+class TestGetFeatureMigrationDir:
+    def test_finds_migration_dir_via_filesystem(self, feature_workspace, monkeypatch):
+        import splent_framework.managers.migration_manager as mm
+
+        # Rule out the importlib fallback: the path must come from features/.
+        monkeypatch.setattr(mm.importlib.util, "find_spec", lambda name: None)
+
+        result = mm.MigrationManager.get_feature_migration_dir("splent_feature_auth")
+        assert result == _product_migrations(feature_workspace, "splent_feature_auth")
         assert os.path.isdir(result)
 
     def test_returns_none_when_no_migrations(self, feature_workspace_no_migrations):
@@ -245,17 +264,174 @@ class TestGetAllFeatureMigrationDirs:
 
 
 class TestSymlinkResolution:
-    def test_symlinks_are_relative(self, feature_workspace):
-        features_dir = feature_workspace / "test_app" / "features" / "splent_io"
-        for link in features_dir.iterdir():
-            assert link.is_symlink()
-            target = os.readlink(str(link))
-            assert not os.path.isabs(target), (
-                f"Symlink {link} has absolute target: {target}"
+    def test_migration_dir_resolves_through_relative_link(
+        self, feature_workspace, monkeypatch
+    ):
+        import splent_framework.managers.migration_manager as mm
+
+        monkeypatch.setattr(mm.importlib.util, "find_spec", lambda name: None)
+        link = (
+            feature_workspace
+            / "test_app"
+            / "features"
+            / "splent_io"
+            / "splent_feature_profile@v1.0.0"
+        )
+        assert link.is_symlink()
+        assert not os.path.isabs(os.readlink(str(link)))
+
+        result = mm.MigrationManager.get_feature_migration_dir("splent_feature_profile")
+
+        assert result == _product_migrations(
+            feature_workspace, "splent_feature_profile"
+        )
+        cached = (
+            feature_workspace
+            / ".splent_cache"
+            / "features"
+            / "splent_io"
+            / "splent_feature_profile@v1.0.0"
+            / "src"
+            / "splent_io"
+            / "splent_feature_profile"
+            / "migrations"
+        )
+        assert os.path.realpath(result) == os.path.realpath(str(cached))
+
+
+# ---------------------------------------------------------------------------
+# Tests: UVL order, SPLENT_ENV filtering and revision lookup
+# ---------------------------------------------------------------------------
+
+TWO_FEATURE_UVL = """\
+features
+\ttest_app
+\t\toptional
+\t\t\tprofile {org 'splent-io', package 'splent_feature_profile'}
+\t\toptional
+\t\t\tauth {org 'splent-io', package 'splent_feature_auth'}
+constraints
+\tprofile => auth
+"""
+
+
+def _write_product(workspace, features, features_dev=()):
+    product = workspace / "test_app"
+    (product / "uvl").mkdir(exist_ok=True)
+    (product / "uvl" / "test_app.uvl").write_text(TWO_FEATURE_UVL)
+
+    def toml_list(items):
+        return "[" + ", ".join(f'"{i}"' for i in items) + "]"
+
+    (product / "pyproject.toml").write_text(
+        '[project]\nname = "test_app"\nversion = "1.0.0"\n'
+        "[tool.splent]\n"
+        f"features = {toml_list(features)}\n"
+        f"features_dev = {toml_list(features_dev)}\n"
+        "[tool.splent.uvl]\n"
+        'file = "test_app.uvl"\n'
+    )
+
+
+def _add_cached_feature(workspace, feat):
+    cache = workspace / ".splent_cache" / "features" / "splent_io"
+    mig = cache / f"{feat}@v1.0.0" / "src" / "splent_io" / feat / "migrations"
+    mig.mkdir(parents=True)
+    features_dir = workspace / "test_app" / "features" / "splent_io"
+    target = os.path.relpath(cache / f"{feat}@v1.0.0", features_dir)
+    (features_dir / f"{feat}@v1.0.0").symlink_to(target)
+
+
+class TestCompositionWithUvlAndEnv:
+    def test_dirs_follow_uvl_order(self, feature_workspace, monkeypatch):
+        from splent_framework.managers.migration_manager import MigrationManager
+
+        monkeypatch.delenv("SPLENT_ENV", raising=False)
+        # Listed profile first: the UVL constraint profile => auth must win.
+        _write_product(
+            feature_workspace,
+            [
+                "splent-io/splent_feature_profile@v1.0.0",
+                "splent-io/splent_feature_auth@v1.0.0",
+            ],
+        )
+
+        dirs = MigrationManager.get_all_feature_migration_dirs()
+        assert list(dirs) == ["splent_feature_auth", "splent_feature_profile"]
+
+    def test_prod_env_excludes_features_dev(self, feature_workspace, monkeypatch):
+        from splent_framework.managers.migration_manager import MigrationManager
+
+        _add_cached_feature(feature_workspace, "splent_feature_devtools")
+        _write_product(
+            feature_workspace,
+            [
+                "splent-io/splent_feature_profile@v1.0.0",
+                "splent-io/splent_feature_auth@v1.0.0",
+            ],
+            features_dev=["splent-io/splent_feature_devtools@v1.0.0"],
+        )
+
+        monkeypatch.setenv("SPLENT_ENV", "prod")
+        dirs = MigrationManager.get_all_feature_migration_dirs()
+        assert "splent_feature_devtools" not in dirs
+        assert list(dirs) == ["splent_feature_auth", "splent_feature_profile"]
+
+        monkeypatch.setenv("SPLENT_ENV", "dev")
+        assert "splent_feature_devtools" in (
+            MigrationManager.get_all_feature_migration_dirs()
+        )
+
+
+class TestGetCurrentFeatureRevision:
+    def test_missing_table_returns_none(self):
+        from sqlalchemy import create_engine
+
+        from splent_framework.managers.migration_manager import MigrationManager
+
+        engine = create_engine("sqlite://")
+        assert (
+            MigrationManager.get_current_feature_revision("splent_feature_auth", engine)
+            is None
+        )
+
+    def test_returns_the_stored_revision(self):
+        from sqlalchemy import create_engine, text
+
+        from splent_framework.managers.migration_manager import MigrationManager
+
+        engine = create_engine("sqlite://")
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE alembic_splent_feature_auth "
+                    "(version_num VARCHAR(32) NOT NULL)"
+                )
+            )
+            conn.execute(
+                text("INSERT INTO alembic_splent_feature_auth VALUES ('abc123')")
             )
 
-    def test_relative_symlinks_resolve_correctly(self, feature_workspace):
-        features_dir = feature_workspace / "test_app" / "features" / "splent_io"
-        for link in features_dir.iterdir():
-            assert link.exists(), f"Symlink {link} is broken"
-            assert (link / "src").is_dir(), f"src/ missing in {link}"
+        assert (
+            MigrationManager.get_current_feature_revision("splent_feature_auth", engine)
+            == "abc123"
+        )
+
+    def test_empty_table_returns_none(self):
+        from sqlalchemy import create_engine, text
+
+        from splent_framework.managers.migration_manager import MigrationManager
+
+        engine = create_engine("sqlite://")
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE alembic_splent_feature_auth "
+                    "(version_num VARCHAR(32) NOT NULL)"
+                )
+            )
+
+        assert (
+            MigrationManager.get_current_feature_revision("splent_feature_auth", engine)
+            is None
+        )

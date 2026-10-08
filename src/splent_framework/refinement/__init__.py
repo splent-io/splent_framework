@@ -26,15 +26,16 @@ from splent_framework.services.service_locator import (
 def refine_model(model_name: str, mixin_cls: type) -> bool:
     """Extend an existing model with a mixin.
 
-    Injects columns and methods from ``mixin_cls`` into the model
-    registered under ``model_name`` in SQLAlchemy's mapper registry.
+    Injects columns, relationships and methods from ``mixin_cls`` into the
+    model registered under ``model_name`` in SQLAlchemy's mapper registry
+    (see :func:`apply_model_mixin` for the attribute kinds supported).
 
     Parameters
     ----------
     model_name : str
         Name of the base model class (e.g. ``"Notes"``).
     mixin_cls : type
-        Mixin class containing ``db.Column`` attributes and/or methods.
+        Mixin class containing columns, relationships and/or methods.
 
     Returns
     -------
@@ -50,6 +51,16 @@ def refine_service(app, service_name: str, replacement_cls: type) -> None:
     Automatically resolves the base service, sets ``replacement_cls``
     to inherit from it, and registers the replacement under the same name.
 
+    Rules:
+
+    - A plain class (no ``__init__``) is merged with the base service, so
+      its methods win and ``super()`` reaches the base service.
+    - A class that already subclasses the base service is registered as is.
+    - A class that defines its own ``__init__`` without subclassing the base
+      service is rejected at startup with ``FeatureError``: merged with the
+      base, its ``super().__init__(...)`` would reach the base service's
+      ``__init__`` with the wrong arguments on the first request.
+
     Parameters
     ----------
     app : Flask
@@ -58,8 +69,40 @@ def refine_service(app, service_name: str, replacement_cls: type) -> None:
         Name of the service to override (e.g. ``"NotesService"``).
     replacement_cls : type
         Replacement class. Will inherit from the base service at runtime.
+
+    Raises
+    ------
+    FeatureError
+        When ``replacement_cls`` defines ``__init__`` and does not derive
+        from the base service.
     """
     base_cls = get_service_class(app, service_name)
+
+    if issubclass(replacement_cls, base_cls):
+        register_service(app, service_name, replacement_cls)
+        return
+
+    own_init = [
+        klass.__name__
+        for klass in replacement_cls.__mro__
+        if klass is not object
+        and klass not in base_cls.__mro__
+        and "__init__" in vars(klass)
+    ]
+    if own_init:
+        from splent_framework.managers.feature_loader import FeatureError
+
+        raise FeatureError(
+            f"refine_service('{service_name}'): {replacement_cls.__name__} "
+            f"defines __init__ (in {', '.join(own_init)}) but does not derive "
+            f"from {base_cls.__name__}. refine_service does not support "
+            "__init__ in a class that does not subclass the base service, "
+            f"because merged with {base_cls.__name__} its super().__init__() "
+            f"would reach {base_cls.__name__}.__init__. Either remove "
+            "__init__ and let refine_service merge the class with "
+            f"{base_cls.__name__}, or subclass {base_cls.__name__} directly. "
+            "See the service locator documentation."
+        )
 
     # Build a class that inherits from the replacement first (so its
     # methods win) and then from the base (so super() chains correctly).
