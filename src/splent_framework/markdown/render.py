@@ -200,12 +200,32 @@ ALLOWED_ATTRIBUTES = {tag: set(attrs) for tag, attrs in nh3.ALLOWED_ATTRIBUTES.i
 # id carries the heading anchors; class carries the plugins' own markup,
 # the highlighter's token names and whatever a migrated body was styled
 # with. Neither can execute anything.
-ALLOWED_ATTRIBUTES["*"] = ALLOWED_ATTRIBUTES.get("*", set()) | {"id", "class"}
+#
+# lang and title are ammonia's default generic attributes. nh3 does not
+# export that default, and passing an attribute list at all replaces it, so
+# they are named here or every <abbr title> and every lang= in a migrated
+# body would be lost.
+ALLOWED_ATTRIBUTES["*"] = ALLOWED_ATTRIBUTES.get("*", set()) | {
+    "id",
+    "class",
+    "lang",
+    "title",
+}
 ALLOWED_ATTRIBUTES["input"] = {"checked", "disabled"}
 
 # A task list checkbox is the only input a body may contain; anything else
 # would be a form pointing somewhere of the author's choosing.
 ALLOWED_INPUT_VALUES = {"input": {"type": {"checkbox"}}}
+
+# Limiting the type's value is not enough on its own: an <input> whose type
+# was taken away is a text box. So every input that survives is made a
+# disabled checkbox, which a task list item already is.
+FORCED_INPUT_VALUES = {"input": {"type": "checkbox", "disabled": ""}}
+
+# The values the second sanitise of a rewritten body accepts: the first
+# pass's rules plus the one attribute the rewrite adds, and only with the
+# one value it writes. An author's own target never reaches this pass.
+ALLOWED_REWRITE_VALUES = {**ALLOWED_INPUT_VALUES, "a": {"target": {"_blank"}}}
 
 ALLOWED_URL_SCHEMES = {"http", "https", "mailto"}
 
@@ -215,17 +235,25 @@ ALLOWED_URL_SCHEMES = {"http", "https", "mailto"}
 # somewhere else" are the same question here, and asking it this way does
 # not need to know what host the site is served under, which changes
 # between development, staging and the day a wiki moves domain.
-_EXTERNAL_LINK = re.compile(r'<a\s+([^>]*\bhref="https?://[^"]*"[^>]*)>', re.IGNORECASE)
+_EXTERNAL_HREF = re.compile(r"https?://", re.IGNORECASE)
+
+# An opening <a> tag as nh3 writes it: every attribute double quoted, with
+# any '"' inside a value escaped. The tag is matched one whole attribute at
+# a time, because a value may hold a literal '>' (nh3 does not escape it)
+# and a match that stopped at the first '>' would end the tag inside it.
+_LINK_TAG = re.compile(r'<a((?:\s+[\w:-]+="[^"]*")*)\s*>', re.IGNORECASE)
+_ATTRIBUTE = re.compile(r'([\w:-]+)="([^"]*)"')
 
 
 def _open_in_a_new_tab(html: str) -> str:
     """Mark links that leave the site so they open beside it, not over it.
 
-    Applied after sanitising rather than before, for two reasons. nh3
-    guarantees well-formed, quoted attributes, which is what makes matching
-    them safe at all; and ``target="_blank"`` is a constant written here
-    rather than anything that came out of a stored body, so adding it past
-    the allowlist grants nothing to whoever wrote the page.
+    Applied after sanitising, and the result is sanitised again by the
+    caller. Attributes are read by name, never by searching the tag's text,
+    so a class that happens to say ``target=`` or an href that is only
+    quoted inside another value decides nothing. ``target="_blank"`` is a
+    constant written here rather than anything that came out of a stored
+    body, and the second sanitise accepts it on links with that value only.
 
     nh3 already puts ``rel="noopener noreferrer"`` on every link it emits,
     which is the other half of this: without it the page opened in the new
@@ -234,11 +262,25 @@ def _open_in_a_new_tab(html: str) -> str:
 
     def mark(match):
         attributes = match.group(1)
-        if "target=" in attributes.lower():
+        named = {name.lower(): value for name, value in _ATTRIBUTE.findall(attributes)}
+        if "target" in named:
             return match.group(0)
-        return f'<a {attributes} target="_blank">'
+        if not _EXTERNAL_HREF.match(named.get("href", "")):
+            return match.group(0)
+        return f'<a{attributes} target="_blank">'
 
-    return _EXTERNAL_LINK.sub(mark, html)
+    return _LINK_TAG.sub(mark, html)
+
+
+def _sanitise(html: str, tag_attribute_values: dict) -> str:
+    return nh3.clean(
+        html,
+        tags=ALLOWED_TAGS,
+        attributes=ALLOWED_ATTRIBUTES,
+        tag_attribute_values=tag_attribute_values,
+        set_tag_attribute_values=FORCED_INPUT_VALUES,
+        url_schemes=ALLOWED_URL_SCHEMES,
+    )
 
 
 def render_markdown(body_md: str, external_links_new_tab: bool = False) -> Markup:
@@ -256,13 +298,9 @@ def render_markdown(body_md: str, external_links_new_tab: bool = False) -> Marku
     news site is a place they are meant to leave.
     """
     html = _MARKDOWN.render(body_md or "")
-    cleaned = nh3.clean(
-        html,
-        tags=ALLOWED_TAGS,
-        attributes=ALLOWED_ATTRIBUTES,
-        tag_attribute_values=ALLOWED_INPUT_VALUES,
-        url_schemes=ALLOWED_URL_SCHEMES,
-    )
+    cleaned = _sanitise(html, ALLOWED_INPUT_VALUES)
     if external_links_new_tab:
-        cleaned = _open_in_a_new_tab(cleaned)
+        # Sanitised again so that nothing done after the first pass can
+        # become markup, whatever the rewrite makes of the tag it touched.
+        cleaned = _sanitise(_open_in_a_new_tab(cleaned), ALLOWED_REWRITE_VALUES)
     return Markup(cleaned)

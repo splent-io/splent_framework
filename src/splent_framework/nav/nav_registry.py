@@ -49,17 +49,21 @@ def resolve_children(item: dict) -> list:
     """The rendered sub-entries of a nav item: ``[{"label", "href"}, …]``.
 
     Resolves a callable ``children`` at call time and never raises: a
-    feature whose lookup fails (no database yet, a table missing) renders a
-    plain link rather than breaking every page's header.
+    feature whose lookup fails (no database yet, a table missing), or that
+    answers with something that is not a list of entries, renders a plain
+    link rather than breaking every page's header. Any iterable is accepted
+    (a list, a generator, a query result), and it is read here in full, so
+    one that fails part way also falls back to a plain link.
     """
     children = item.get("children")
-    if callable(children):
-        try:
+    try:
+        if callable(children):
             children = children()
-        except Exception:
-            children = []
+        children = list(children or [])
+    except Exception:
+        children = []
     out = []
-    for child in children or []:
+    for child in children:
         if not isinstance(child, dict):
             continue
         label = child.get("label")

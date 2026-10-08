@@ -17,6 +17,7 @@ from splent_framework.search.search_registry import (
     get_search_sources,
     register_search_source,
     resolve_search_hit,
+    resolve_search_hits,
 )
 
 
@@ -221,3 +222,94 @@ class TestClearing:
         _source()
         clear_search_sources()
         assert get_search_sources() == []
+
+
+class TestAPageOfCandidates:
+    """resolve_search_hits, the call a search page actually makes.
+
+    Deny by default all the way through: whatever goes wrong, the reader is
+    shown less, never more.
+    """
+
+    def test_a_batch_resolver_answers_a_whole_page(self, flask_app):
+        asked = []
+
+        def resolve_many(doc_ids, user):
+            asked.append(list(doc_ids))
+            return {"1": {"title": "One", "url": "/1"}, "2": None}
+
+        _source(resolve_many=resolve_many)
+        answered = resolve_search_hits("pages", ["1", "2", "3"], None)
+
+        assert answered == {"1": {"title": "One", "url": "/1"}}
+        assert asked == [["1", "2", "3"]]
+
+    def test_a_batch_resolver_is_used_instead_of_the_single_one(self, flask_app):
+        def resolve(doc_id, user):
+            raise AssertionError("the single resolver should not be asked")
+
+        _source(resolve=resolve, resolve_many=lambda ids, user: {})
+        assert resolve_search_hits("pages", ["1"], None) == {}
+
+    def test_a_batch_resolver_that_raises_answers_nothing(self, flask_app):
+        def explode(doc_ids, user):
+            raise RuntimeError("the database is down")
+
+        _source(resolve_many=explode)
+        assert resolve_search_hits("pages", ["1", "2"], None) == {}
+
+    @pytest.mark.parametrize("wrong", [[{"title": "One", "url": "/1"}], "1", 5, ("1",)])
+    def test_a_batch_answering_the_wrong_shape_answers_nothing(self, flask_app, wrong):
+        """A feature breaking the contract costs its own results, not the
+        whole search page."""
+        _source(resolve_many=lambda doc_ids, user: wrong)
+        assert resolve_search_hits("pages", ["1"], None) == {}
+
+    def test_a_batch_cannot_answer_for_a_candidate_it_was_not_asked_about(
+        self, flask_app
+    ):
+        _source(
+            resolve_many=lambda doc_ids, user: {
+                "1": {"title": "One", "url": "/1"},
+                "99": {"title": "Not asked", "url": "/99"},
+            }
+        )
+        assert resolve_search_hits("pages", ["1"], None) == {
+            "1": {"title": "One", "url": "/1"}
+        }
+
+    def test_without_a_batch_resolver_each_id_is_asked(self, flask_app):
+        asked = []
+
+        def resolve(doc_id, user):
+            asked.append(doc_id)
+            return {"title": doc_id, "url": "/x"} if doc_id != "2" else None
+
+        _source(resolve=resolve)
+        answered = resolve_search_hits("pages", ["1", "2", "3"], None)
+
+        assert asked == ["1", "2", "3"]
+        assert list(answered) == ["1", "3"]
+
+    def test_one_single_resolver_raising_drops_only_its_candidate(self, flask_app):
+        def resolve(doc_id, user):
+            if doc_id == "2":
+                raise RuntimeError("boom")
+            return {"title": doc_id, "url": "/x"}
+
+        _source(resolve=resolve)
+        assert list(resolve_search_hits("pages", ["1", "2", "3"], None)) == ["1", "3"]
+
+    def test_an_unknown_source_answers_nothing(self, flask_app):
+        assert resolve_search_hits("gone", ["1"], None) == {}
+
+    def test_the_reader_reaches_the_batch_resolver(self, flask_app):
+        seen = {}
+
+        def resolve_many(doc_ids, user):
+            seen["user"] = user
+            return {}
+
+        _source(resolve_many=resolve_many)
+        resolve_search_hits("pages", ["1"], "a-user")
+        assert seen["user"] == "a-user"

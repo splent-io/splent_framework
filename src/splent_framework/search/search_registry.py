@@ -38,6 +38,8 @@
 # (init_feature) and read-only during request handling. Registering the same
 # key twice overrides, which is the refinement semantics used everywhere.
 
+from collections.abc import Mapping
+
 from flask import current_app
 
 _sources: dict[str, dict] = {}
@@ -160,8 +162,10 @@ def resolve_search_hits(key: str, doc_ids, user) -> dict:
     query per candidate.
 
     Deny by default all the way through: an unknown source answers nothing,
-    a batch resolver that raises answers nothing, and a single resolver
-    that raises drops only its own candidate.
+    a batch resolver that raises or answers with anything but a dict
+    answers nothing, a batch answer for an id nobody asked about is
+    dropped, and a single resolver that raises drops only its own
+    candidate.
     """
     source = _sources.get(key)
     if source is None:
@@ -169,14 +173,24 @@ def resolve_search_hits(key: str, doc_ids, user) -> dict:
 
     batch = source.get("resolve_many")
     if batch is not None:
+        asked = list(doc_ids)
         try:
-            answered = batch(list(doc_ids), user) or {}
+            answered = batch(asked, user) or {}
+            if not isinstance(answered, Mapping):
+                raise TypeError(
+                    f"resolve_many must return a dict, not {type(answered).__name__}"
+                )
+            wanted = set(asked)
+            return {
+                doc_id: result
+                for doc_id, result in answered.items()
+                if result and doc_id in wanted
+            }
         except Exception:
             current_app.logger.exception(
                 "search batch resolver for %r failed; dropping the whole page", key
             )
             return {}
-        return {doc_id: result for doc_id, result in answered.items() if result}
 
     resolved = {}
     for doc_id in doc_ids:

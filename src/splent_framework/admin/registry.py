@@ -13,7 +13,10 @@
 # handling — same contract as template_hooks.py. Not thread-safe for concurrent
 # writes; do not call register_admin_resource() from request handlers.
 
+import logging
 from dataclasses import dataclass, field
+
+logger = logging.getLogger(__name__)
 
 # Widget hints the admin form renderer understands. Features may pass any of
 # these per column via `field_widgets`; unknown columns fall back to an
@@ -120,11 +123,24 @@ def get_admin_resource(name: str) -> AdminResource | None:
 
 
 def get_admin_resource_for_model(model_name: str) -> AdminResource | None:
-    """Return the resource whose model class name matches ``model_name``."""
-    for res in _resources.values():
-        if res.model_name == model_name:
-            return res
-    return None
+    """Return the resource whose model class name matches ``model_name``.
+
+    Returns None, and logs a warning, when more than one resource uses that
+    model. One table may back several scoped resources, each with its own
+    ``scope`` and ``create_defaults``, and answering with the first would
+    file a record created through another one in the wrong scope. Scoped
+    resources are resolved by name with :func:`get_admin_resource`.
+    """
+    matches = [res for res in _resources.values() if res.model_name == model_name]
+    if len(matches) > 1:
+        logger.warning(
+            "Model %s backs several admin resources (%s); resolve it by name "
+            "with get_admin_resource()",
+            model_name,
+            ", ".join(res.name for res in matches),
+        )
+        return None
+    return matches[0] if matches else None
 
 
 def get_admin_resources() -> dict[str, AdminResource]:

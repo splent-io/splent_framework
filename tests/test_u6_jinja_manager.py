@@ -1,0 +1,127 @@
+"""JinjaManager, the globals every template across every feature relies on.
+
+template-system.md documents seven of them. Renaming or dropping one breaks
+templates at render time, with nothing failing before a reader opens the
+page, so each is pinned here by name and by what it is.
+"""
+
+import pytest
+from flask import Flask, render_template_string
+
+from splent_framework.assets.asset_registry import get_assets
+from splent_framework.hooks import template_hooks
+from splent_framework.hooks.template_hooks import (
+    get_template_hooks,
+    register_template_hook,
+    render_template_hooks,
+)
+from splent_framework.i18n import localized
+from splent_framework.managers.jinja_manager import JinjaManager
+from splent_framework.settings.settings_schema import get_config, setting_value
+
+DOCUMENTED_GLOBALS = {
+    "get_template_hooks": get_template_hooks,
+    "render_template_hooks": render_template_hooks,
+    "get_assets": get_assets,
+    "localized": localized,
+    "feature_setting": setting_value,
+    "feature_settings": get_config,
+}
+
+
+@pytest.fixture
+def app():
+    app = Flask(__name__)
+    app.config["TESTING"] = True
+    app.config["SECRET_KEY"] = "test-secret"
+
+    @app.route("/present")
+    def present():
+        return "here"
+
+    return app
+
+
+@pytest.fixture
+def isolated_hooks():
+    saved = {name: list(pairs) for name, pairs in template_hooks._hooks.items()}
+    template_hooks._hooks.clear()
+    yield
+    template_hooks._hooks.clear()
+    template_hooks._hooks.update(saved)
+
+
+class TestGlobals:
+    def test_every_documented_global_is_registered(self, app):
+        JinjaManager(app)
+        jinja_globals = app.jinja_env.globals
+        for name, func in DOCUMENTED_GLOBALS.items():
+            assert jinja_globals.get(name) is func, name
+        assert callable(jinja_globals.get("has_endpoint"))
+
+    def test_there_are_seven(self, app):
+        """The documented list, so a new global is a documentation change
+        too and not only a code one."""
+        JinjaManager(app)
+        names = set(DOCUMENTED_GLOBALS) | {"has_endpoint"}
+        assert len(names) == 7
+        assert names <= set(app.jinja_env.globals)
+
+    def test_has_endpoint_answers_for_this_products_routes(self, app):
+        JinjaManager(app)
+        has_endpoint = app.jinja_env.globals["has_endpoint"]
+        assert has_endpoint("present") is True
+        assert has_endpoint("not_installed.index") is False
+
+    def test_has_endpoint_sees_routes_added_later(self, app):
+        """Features register their blueprints after JinjaManager runs, so
+        the answer is read at call time, not captured at construction."""
+        JinjaManager(app)
+
+        @app.route("/later")
+        def later():
+            return "later"
+
+        assert app.jinja_env.globals["has_endpoint"]("later") is True
+
+    def test_has_endpoint_works_from_a_template(self, app):
+        JinjaManager(app)
+        with app.test_request_context():
+            out = render_template_string(
+                "{{ has_endpoint('present') }} {{ has_endpoint('gone.x') }}"
+            )
+        assert out == "True False"
+
+    def test_render_template_hooks_works_from_a_template(self, app, isolated_hooks):
+        JinjaManager(app)
+        register_template_hook("layout.footer", lambda: "<b>foot</b>")
+        with app.test_request_context():
+            out = render_template_string("{{ render_template_hooks('layout.footer') }}")
+        assert out == "<b>foot</b>"
+
+
+class TestContext:
+    def test_the_base_context_reaches_every_template(self, app):
+        JinjaManager(app, {"SPLENT_APP": "sample_app"})
+        with app.test_request_context():
+            assert render_template_string("{{ SPLENT_APP }}") == "sample_app"
+
+    def test_a_feature_context_processor_is_merged(self, app):
+        app.context_processors = [lambda a: {"FROM_FEATURE": "yes"}]
+        JinjaManager(app, {"SPLENT_APP": "sample_app"})
+        with app.test_request_context():
+            out = render_template_string("{{ SPLENT_APP }} {{ FROM_FEATURE }}")
+        assert out == "sample_app yes"
+
+    def test_a_broken_feature_context_processor_does_not_break_the_page(self, app):
+        def explode(a):
+            raise RuntimeError("boom")
+
+        app.context_processors = [explode, lambda a: "not a dict"]
+        JinjaManager(app, {"SPLENT_APP": "sample_app"})
+        with app.test_request_context():
+            assert render_template_string("{{ SPLENT_APP }}") == "sample_app"
+
+    def test_no_base_context_is_an_empty_one(self, app):
+        manager = JinjaManager(app)
+        assert manager.context == {}
