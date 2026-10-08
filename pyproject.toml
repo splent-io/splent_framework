@@ -39,6 +39,9 @@ dependencies = [
 dev = [
     "pytest>=8.3",
     "pytest-cov>=6.0",
+    # splent_framework.locust.common, imported by feature locustfiles in the
+    # product's dev image (which installs splent_framework[dev]).
+    "Faker>=33.0",
 ]
 
 [tool.setuptools]

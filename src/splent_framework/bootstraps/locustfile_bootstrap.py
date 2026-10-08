@@ -12,6 +12,11 @@ Discovery covers the layouts SPLENT products actually use:
   composed from installed feature packages. These entries are symlinks into
   the workspace or the feature cache, so discovery follows symlinks.
 
+These paths are relative to the product directory. When ``SPLENT_APP`` is set
+and ``<WORKING_DIR>/<SPLENT_APP>`` exists (the workspace layout every SPLENT
+container uses, with ``WORKING_DIR=/workspace``), that is the product
+directory; otherwise ``WORKING_DIR`` itself is.
+
 Set ``SPLENT_LOCUSTFILES`` to override discovery entirely: a comma-separated
 list of glob patterns, relative to ``WORKING_DIR`` unless absolute. Use it when
 a product keeps its load tests somewhere else.
@@ -28,7 +33,7 @@ from locust import HttpUser
 
 logger = logging.getLogger(__name__)
 
-# Relative to WORKING_DIR. Ordered from cheapest to widest.
+# Relative to the product directory. Ordered from cheapest to widest.
 DEFAULT_PATTERNS = (
     "app/features/*/tests/locustfile.py",
     "features/*/*/tests/load/locustfile.py",
@@ -72,26 +77,40 @@ def _walk_for_locustfiles(root: str) -> list[str]:
     return found
 
 
+def _product_root() -> str:
+    """The directory the default patterns are resolved against.
+
+    Inside a SPLENT container WORKING_DIR is the workspace and the product is
+    the ``SPLENT_APP`` directory in it. Without SPLENT_APP, or when that
+    directory does not exist, WORKING_DIR is taken to be the product itself.
+    """
+    working_dir = os.getenv("WORKING_DIR", "")
+    app = os.getenv("SPLENT_APP", "").strip()
+    if app:
+        candidate = os.path.join(working_dir, app)
+        if os.path.isdir(candidate):
+            return candidate
+    return working_dir
+
+
 def discover_locustfiles() -> list[str]:
     """Return the locustfile paths for this product, deduplicated and sorted."""
-    working_dir = os.getenv("WORKING_DIR", "")
-
     patterns = _configured_patterns()
     if patterns is not None:
         logger.debug("SPLENT_LOCUSTFILES set, using %s", patterns)
+        base = os.getenv("WORKING_DIR", "")
     else:
         patterns = list(DEFAULT_PATTERNS)
+        base = _product_root()
 
     paths: set[str] = set()
     for pattern in patterns:
-        absolute = (
-            pattern if os.path.isabs(pattern) else os.path.join(working_dir, pattern)
-        )
+        absolute = pattern if os.path.isabs(pattern) else os.path.join(base, pattern)
         paths.update(glob.glob(absolute))
 
     # A composed product links its features in, and the depth of the locustfile
     # inside each one varies with how the feature was installed, so walk them.
-    features_root = os.path.join(working_dir, "features")
+    features_root = os.path.join(base, "features")
     if _configured_patterns() is None and os.path.isdir(features_root):
         paths.update(_walk_for_locustfiles(features_root))
 
@@ -110,7 +129,7 @@ def _module_name_for(path: str) -> str:
     parts = os.path.dirname(path).split(os.sep)
     while parts and parts[-1] in ("load", "tests", "test", "src"):
         parts.pop()
-    name = parts[-1] if parts else "feature"
+    name = parts[-1] if parts and parts[-1] else "feature"
     return f"splent_locustfile_{name}"
 
 
@@ -142,9 +161,11 @@ def load_locustfiles():
                 logger.debug("Loaded user class: %s", unique_name)
 
     if not found_user_classes:
+        configured = _configured_patterns() is not None
+        root = os.getenv("WORKING_DIR", "") if configured else _product_root()
         raise ValueError(
             "No User class found. Looked for locustfiles under "
-            f"{os.getenv('WORKING_DIR', '') or '.'} using patterns "
+            f"{root or '.'} using patterns "
             f"{_configured_patterns() or list(DEFAULT_PATTERNS)}. "
             "Set SPLENT_LOCUSTFILES to a comma-separated list of glob patterns "
             "if this product keeps them somewhere else."
