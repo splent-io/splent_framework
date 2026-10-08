@@ -127,8 +127,20 @@ class TestTheMarkupSaysWhatThePageSpeaks:
             assert html_lang() == "es"
 
 
+@pytest.mark.parametrize("negotiate", [False, True], ids=["fixed", "negotiate"])
 @pytest.mark.parametrize("supported", [["es", "en"], ["en"]])
-def test_the_active_locale_is_always_one_the_product_offers(supported):
+def test_the_active_locale_is_always_one_the_product_offers(supported, negotiate):
+    """With negotiation on and a header asking only for languages the
+    product does not offer, best_match finds nothing and the default is
+    used. With it off the header is never read at all."""
     app = make_app(default=supported[0], supported=supported)
+    app.config["BABEL_NEGOTIATE_FROM_HEADER"] = negotiate
     with app.test_request_context("/", headers={"Accept-Language": "de,fr;q=0.9"}):
-        assert current_locale() in supported
+        assert current_locale() == supported[0]
+
+
+def test_negotiation_finds_a_regional_locale_written_with_a_hyphen():
+    app = make_app(default="es", supported=("es", "pt-BR"))
+    app.config["BABEL_NEGOTIATE_FROM_HEADER"] = True
+    with app.test_request_context("/", headers={"Accept-Language": "pt-BR,pt"}):
+        assert current_locale() == "pt_BR"

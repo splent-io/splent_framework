@@ -24,7 +24,10 @@
 # a language before translating its labels shows something rather than
 # nothing.
 
-from flask import current_app, has_request_context
+from functools import lru_cache
+
+from babel import Locale, UnknownLocaleError
+from flask import current_app, has_app_context, has_request_context
 
 #: Separates one language's variant from the next.
 VARIANT_SEPARATOR = "|"
@@ -38,9 +41,16 @@ def parse_localized(raw: str) -> dict:
     An empty dict means the value carries no language tags at all, which is
     the ordinary single-string case and is answered by the caller.
 
-    A value is only treated as tagged when *every* variant carries a tag.
-    Anything else is one string that happens to contain a colon or a pipe,
-    and a URL or a time of day must not be sliced into nonsense.
+    A value is only treated as tagged when *every* variant carries a tag,
+    and a tag is a locale Babel knows (``es``, ``pt-BR``, ``pt_BR``), not any
+    short word. Anything else is one string that happens to contain a colon
+    or a pipe, and a URL, a time of day or ``Lab: software engineering`` must
+    not be sliced into nonsense.
+
+    Babel also knows ``no``, ``sat`` and ``mas``, so a value with a single
+    tag is only a variant when that tag is a language the product serves.
+    Two tags or more are taken as written, which keeps the fallback for a
+    product that adds a language before translating its labels.
     """
     text = (raw or "").strip()
     if not text or TAG_SEPARATOR not in text:
@@ -58,8 +68,34 @@ def parse_localized(raw: str) -> dict:
         head = tag.split("-")[0]
         if not head.isalpha() or not 2 <= len(head) <= 3:
             return {}
+        if not _is_locale(tag):
+            return {}
         variants[tag] = value.strip()
+    if len(variants) == 1 and not _is_served(next(iter(variants))):
+        return {}
     return variants
+
+
+@lru_cache(maxsize=256)
+def _is_locale(tag: str) -> bool:
+    """Whether ``tag`` (lowercase, hyphenated) names a locale Babel knows."""
+    try:
+        Locale.parse(tag, sep="-")
+    except (ValueError, TypeError, UnknownLocaleError):
+        return False
+    return True
+
+
+def _is_served(tag: str) -> bool:
+    """Whether the product serves the language ``tag`` names."""
+    if not has_app_context():
+        return False
+    base = tag.split("-")[0]
+    for code in current_app.config.get("BABEL_SUPPORTED_LOCALES", []) or []:
+        code = str(code).strip().lower().replace("_", "-")
+        if code == tag or code.split("-")[0] == base:
+            return True
+    return False
 
 
 def localized(raw: str, default: str = "") -> str:

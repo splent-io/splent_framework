@@ -10,7 +10,7 @@ import pytest
 from flask import Flask
 
 from splent_framework.i18n import localized, parse_localized
-from splent_framework.managers.locale_manager import LocaleManager
+from splent_framework.managers.locale_manager import LocaleManager, current_locale
 
 
 def make_app(default="es", supported=("es", "en")):
@@ -53,11 +53,31 @@ class TestAVariantPerLanguage:
                 == "Search this wiki"
             )
 
-    def test_a_region_falls_back_to_its_language(self):
-        """pt-BR finds pt, so a product does not have to enumerate regions."""
-        app = make_app(default="pt-BR", supported=("pt-BR",))
+    @pytest.mark.parametrize("spelling", ["pt_BR", "pt-BR"])
+    def test_a_region_falls_back_to_its_language(self, spelling):
+        """pt-BR finds pt, so a product does not have to enumerate regions.
+
+        Asserted through Babel: the locale in force really is pt_BR, rather
+        than the default being handed back after current_locale() failed,
+        which is how a hyphenated spelling used to pass here while every
+        page using gettext answered 500."""
+        app = make_app(default=spelling, supported=(spelling,))
         with app.test_request_context("/"):
+            assert current_locale() == "pt_BR"
             assert localized("pt:Pesquisar|en:Search") == "Pesquisar"
+
+    def test_a_failing_locale_lookup_falls_back_to_the_default(self, monkeypatch):
+        """If the active locale cannot be worked out, the product's default
+        still picks a variant instead of the page failing."""
+        from splent_framework.managers import locale_manager
+
+        def broken():
+            raise ValueError("no locale")
+
+        app = make_app(default="en", supported=("en", "es"))
+        monkeypatch.setattr(locale_manager, "current_locale", broken)
+        with app.test_request_context("/"):
+            assert localized("es:Buscar|en:Search") == "Search"
 
     def test_a_language_nobody_wrote_gets_the_first_one(self):
         """A product that adds a language before translating its labels

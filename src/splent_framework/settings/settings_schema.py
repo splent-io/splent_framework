@@ -12,7 +12,15 @@
 # Setting keys are namespaced as "<feature>_<field>" automatically, so features
 # never collide. Cleared per app at feature-load (like the nav/asset registries).
 
+import re
+
 _schemas: dict = {}
+
+#: The words an .env file uses for "on", matching default_config and the
+#: settings panel, so TOML's ``true`` reads as True here too.
+_TRUE_WORDS = {"1", "true", "yes", "on"}
+
+_COLOR = re.compile(r"^#[0-9a-fA-F]{3,8}$")
 
 FIELD_TYPES = ("bool", "int", "text", "color", "select")
 
@@ -107,14 +115,16 @@ def _stored_values() -> dict:
     return values
 
 
+def _truthy(value) -> bool:
+    return value is True or str(value).strip().lower() in _TRUE_WORDS
+
+
 def _cast(field: dict, raw):
     """Coerce a stored raw string to the field's type, falling back to default."""
     t = field.get("type")
     default = field.get("default")
     if t == "bool":
-        if raw is None:
-            return default in (True, "1", 1)
-        return raw in (True, "1", 1)
+        return _truthy(default if raw is None else raw)
     if t == "int":
         try:
             return int(raw)
@@ -124,9 +134,9 @@ def _cast(field: dict, raw):
             except (TypeError, ValueError):
                 return 0
     if t == "color":
-        import re
-
-        if raw and re.match(r"^#[0-9a-fA-F]{3,8}$", raw):
+        # Only a string can be a color. Anything else, an int a config.py
+        # computed for instance, falls back instead of raising in a template.
+        if isinstance(raw, str) and _COLOR.match(raw):
             return raw
         return default if default else "#000000"
     # text / select

@@ -8,10 +8,15 @@ Configuration (in product config.py or .env):
     BABEL_DEFAULT_LOCALE    — fallback locale (default: "en")
     BABEL_SUPPORTED_LOCALES — list of enabled locales (default: ["en"])
 
+Both spellings of a regional locale are accepted, ``pt_BR`` and ``pt-BR``,
+and stored the way Babel reads them (``pt_BR``).
+
 Locale selection priority:
     1. Session key "locale", when it names a supported locale
-    2. Accept-Language header
-    3. BABEL_DEFAULT_LOCALE
+    2. BABEL_DEFAULT_LOCALE, unless BABEL_NEGOTIATE_FROM_HEADER is set
+    3. Accept-Language header
+
+Outside a request (a mail body, a command) the answer is the default.
 
 Templates get ``html_lang``, ``current_locale`` and ``supported_locales``
 from here, so a theme never has to work the active language out for itself.
@@ -20,6 +25,7 @@ from here, so a theme never has to work the active language out for itself.
 import logging
 import os
 
+from babel import Locale, UnknownLocaleError
 from flask import current_app, has_request_context, request, session
 from flask_babel import Babel
 
@@ -28,8 +34,31 @@ logger = logging.getLogger(__name__)
 _babel: Babel | None = None
 
 
+def _canonical(code) -> str:
+    """A locale spelled the way Babel reads it: ``pt-BR`` becomes ``pt_BR``.
+
+    BCP 47, the ``lang`` attribute and most people write a hyphen, and Babel
+    refuses it on every page it renders. Catalog directories are named with
+    the underscore, so that is the spelling kept.
+    """
+    # Only the separator changes. Locale.parse would also rewrite aliases
+    # (``iw`` to ``he_IL``), and the switcher compares the code in its URL
+    # with this list, so the code the product wrote is kept otherwise.
+    return str(code).strip().replace("-", "_")
+
+
+def _same_locale(a: str, b: str) -> bool:
+    return a.replace("-", "_").lower() == b.replace("-", "_").lower()
+
+
 def get_locale():
     """Select the best locale for the current request."""
+    # flask-babel asks this under a bare app context too, for a template
+    # rendered by a command or a mail body. There is no session to read and
+    # no header to negotiate, so the product's own language is the answer.
+    if not has_request_context():
+        return current_app.config.get("BABEL_DEFAULT_LOCALE", "en")
+
     supported = current_app.config.get("BABEL_SUPPORTED_LOCALES", ["en"])
 
     # 1. Explicit session override (set by a language switcher).
@@ -38,9 +67,13 @@ def get_locale():
     #    language, so an unchecked value here would ask Babel for a catalog
     #    that is not there and answer in the default while the switcher kept
     #    highlighting the language nobody is reading.
+    #    Compared spelling-blind, so a switcher that stored ``pt-BR`` still
+    #    lands on the ``pt_BR`` the product offers.
     locale = session.get("locale")
-    if locale and locale in supported:
-        return locale
+    if locale:
+        for code in supported:
+            if _same_locale(str(locale), code):
+                return code
 
     # 2. The language the product says it speaks.
     #
@@ -99,6 +132,31 @@ class LocaleManager:
         app.config.setdefault("BABEL_DEFAULT_LOCALE", "en")
         app.config.setdefault("BABEL_SUPPORTED_LOCALES", ["en"])
 
+        # Normalised in place, once: setdefault leaves a value the product
+        # wrote untouched, and a hyphenated one would make Babel fail on
+        # every page instead of here.
+        app.config["BABEL_DEFAULT_LOCALE"] = _canonical(
+            app.config["BABEL_DEFAULT_LOCALE"]
+        )
+        supported = []
+        for code in app.config["BABEL_SUPPORTED_LOCALES"]:
+            code = _canonical(code)
+            if code not in supported:
+                supported.append(code)
+        app.config["BABEL_SUPPORTED_LOCALES"] = supported
+
+        for code in [app.config["BABEL_DEFAULT_LOCALE"], *supported]:
+            try:
+                Locale.parse(code)
+            except (ValueError, TypeError, UnknownLocaleError) as exc:
+                logger.error(
+                    "Locale %r is not one Babel knows (%s). Use a code such "
+                    "as 'es', 'en' or 'pt_BR' in BABEL_DEFAULT_LOCALE and "
+                    "BABEL_SUPPORTED_LOCALES.",
+                    code,
+                    exc,
+                )
+
         _babel = Babel(app, locale_selector=get_locale)
 
         # Store reference for feature translation directory registration
@@ -134,7 +192,7 @@ class LocaleManager:
         if not os.path.isdir(translations_dir):
             return
 
-        dirs = app.extensions.get("splent_translation_dirs", [])
+        dirs = app.extensions.setdefault("splent_translation_dirs", [])
         if translations_dir not in dirs:
             dirs.append(translations_dir)
 
