@@ -47,6 +47,22 @@ class TestParseFeatureEntryFormats:
         assert ref.org_safe == "my_cool_org"
         assert ref.org == "my-cool-org"
 
+    def test_parse_dotted_org_matches_cli(self, parser):
+        """The CLI's normalize_namespace maps '.' to '_' too, and feature:create
+        writes src/john_doe/, so the framework must look there as well."""
+        ref = parser.parse("john.doe/splent_feature_notes@v1.0.0")
+        assert ref.org == "john.doe"
+        assert ref.org_safe == "john_doe"
+        assert ref.import_name() == "john_doe.splent_feature_notes"
+
+    def test_parse_matches_cli_normalize_namespace(self, parser):
+        normalize_namespace = pytest.importorskip(
+            "splent_cli.utils.feature_utils"
+        ).normalize_namespace
+        for org in ("splent-io", "my.org", "my-cool.org", "plain"):
+            ref = parser.parse(f"{org}/some_feature")
+            assert ref.org_safe == normalize_namespace(org)
+
     def test_import_name_combines_org_safe_and_name(self, parser):
         ref = parser.parse("splent-io/splent_feature_auth@v1.0.0")
         assert ref.import_name() == "splent_io.splent_feature_auth"

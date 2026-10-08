@@ -91,7 +91,9 @@ class FeatureEntryParser:
 
         return FeatureRef(
             org=org,
-            org_safe=org.replace("-", "_"),
+            # Same rule as the CLI's normalize_namespace: feature:create writes
+            # src/<org with '-' and '.' as '_'>/, so look for the same folder.
+            org_safe=org.replace("-", "_").replace(".", "_"),
             name=name,
             version=version,
         )
@@ -264,15 +266,22 @@ class FeatureIntegrator:
 
     Responsibilities (in order):
       1. Inject feature configuration via ``<feature>.config.inject_config(app)``
-      2. Call ``<feature>.init_feature(app)`` if present
-      3. Apply service overrides from the RefinementRegistry
-      4. Register all Flask Blueprints found in the feature modules
+      2. Apply the model mixins this feature declares as a refiner
+      3. Call ``<feature>.init_feature(app)`` if present
+      4. Log service overrides from the RefinementRegistry
+      5. Import refiners' route extensions, then register the feature's own
+         Flask Blueprints
+      6. Collect context vars, translations and CLI commands
     """
 
     def __init__(self, app, strict: bool = True, registry=None) -> None:
         self._app = app
         self._strict = strict
         self._registry = registry
+
+    @property
+    def strict(self) -> bool:
+        return self._strict
 
     def integrate(self, module, import_name: str) -> None:
         """Run all integration steps for the given feature module."""
@@ -288,34 +297,78 @@ class FeatureIntegrator:
     # ------------------------------------------------------------------
 
     def _apply_model_extensions(self, import_name: str) -> None:
-        """Apply model mixins declared by refinement features targeting this feature."""
+        """Apply the model mixins this feature declares as a refiner.
+
+        Runs when the REFINER integrates, before its init_feature, and takes
+        each mixin from the refiner's own ``models`` module, which
+        import_submodules has just imported from the copy the product
+        pinned. Applying them while the base integrated imported the refiner
+        early, before its pinned src was on sys.path, so another copy could
+        run in its place, and it guessed the refiner's org.
+        """
         if not self._registry:
             return
 
         feature_name = import_name.rsplit(".", 1)[-1]
-        overrides = self._registry.get_overrides(feature_name, "model")
-        if not overrides:
+        entries = [
+            entry
+            for entry in self._registry.all_entries()
+            if entry.refiner == feature_name and entry.category == "model"
+        ]
+        if not entries:
             return
 
-        from splent_framework.refinement.model_extender import apply_model_mixin
+        # Looked up on the module so tests can replace it.
+        from splent_framework.refinement import model_extender
 
-        for entry in overrides:
-            # Import the mixin from the refiner's module
-            refiner_org = "splent_io"  # convention
-            mixin_module_name = f"{refiner_org}.{entry.refiner}.models"
+        mixin_module_name = f"{import_name}.models"
+        for entry in entries:
             try:
-                import importlib
-
                 mod = importlib.import_module(mixin_module_name)
                 mixin_cls = getattr(mod, entry.replacement)
-                apply_model_mixin(entry.target, mixin_cls)
             except (ImportError, AttributeError) as e:
-                logger.warning(
-                    "Cannot apply model mixin %s from %s: %s",
-                    entry.replacement,
-                    entry.refiner,
-                    e,
+                message = (
+                    f"Cannot apply model mixin {entry.replacement} from "
+                    f"{mixin_module_name} to {entry.target}: {e}"
                 )
+                if self._strict:
+                    raise FeatureError(message) from e
+                logger.warning(message)
+                continue
+            model_extender.apply_model_mixin(entry.target, mixin_cls)
+
+    def _import_route_extensions(self, import_name: str) -> None:
+        """Import the route modules refiners declared for this BASE feature.
+
+        Flask refuses new routes on a blueprint that is already registered,
+        and the base registers its blueprints before any refiner integrates.
+        So each refiner's routes module is imported here, right before the
+        base registers, and adds its routes to the base blueprint. The module
+        should import only the base blueprint at that point.
+        """
+        if not self._registry:
+            return
+
+        feature_name = import_name.rsplit(".", 1)[-1]
+        base_org = import_name.rsplit(".", 1)[0]
+        for entry in self._registry.get_overrides(feature_name, "route"):
+            refiner_import = (
+                getattr(entry, "refiner_import", "") or f"{base_org}.{entry.refiner}"
+            )
+            module_name = f"{refiner_import}.{entry.replacement}"
+            try:
+                importlib.import_module(module_name)
+            except Exception as e:
+                raise FeatureError(
+                    f"Cannot import route extension {module_name} declared by "
+                    f"{entry.refiner} for {feature_name}: {e}"
+                ) from e
+            logger.info(
+                "Route extension: %s adds routes to %s (blueprint %s)",
+                module_name,
+                feature_name,
+                entry.target,
+            )
 
     def _apply_service_overrides(self, import_name: str) -> None:
         """Log service overrides applied by this feature (if it's a refiner).
@@ -342,11 +395,21 @@ class FeatureIntegrator:
                 )
 
     def _inject_config(self, import_name: str) -> None:
+        config_name = f"{import_name}.config"
         try:
-            config_mod = importlib.import_module(f"{import_name}.config")
-        except ModuleNotFoundError:
+            config_mod = importlib.import_module(config_name)
+        except ModuleNotFoundError as e:
+            # Only a feature without config.py is "not found". A config.py
+            # that imports a package nobody installed is a broken feature,
+            # in either mode (same rule as FeatureImporter._try_import).
+            if e.name != config_name:
+                raise FeatureError(
+                    f"Cannot import {config_name}: it needs {e.name}, which is "
+                    f"not installed. Declare it in the feature's dependencies "
+                    f"and reinstall the feature."
+                ) from e
             if self._strict:
-                raise FeatureError(f"{import_name}.config not found")
+                raise FeatureError(f"{config_name} not found")
             return
         except Exception as e:
             raise FeatureError(f"Error importing {import_name}.config: {e}") from e
@@ -418,6 +481,7 @@ class FeatureIntegrator:
         self._app.context_processors.append(fn)
 
     def _register_blueprints(self, module, import_name: str) -> None:
+        self._import_route_extensions(import_name)
         candidates = self._collect_candidate_modules(module, import_name)
         registered = sum(
             self._register_from_module(mod, import_name) for mod in candidates
@@ -452,7 +516,21 @@ class FeatureIntegrator:
             if not isinstance(obj, Blueprint):
                 continue
 
-            if obj.name in self._app.blueprints:
+            # Only the feature's own blueprints. One imported from another
+            # feature belongs to that feature: registering it here would
+            # credit it to the wrong feature and freeze it before its owner's
+            # routes.py could add a single route.
+            if obj.import_name != import_name and not obj.import_name.startswith(
+                import_name + "."
+            ):
+                continue
+
+            registered_bp = self._app.blueprints.get(obj.name)
+            if registered_bp is obj:
+                # The same object seen again: routes.py re-imports the
+                # blueprint from __init__.py, which is the documented pattern.
+                continue
+            if registered_bp is not None:
                 if self._strict:
                     raise FeatureError(
                         f"Blueprint name collision: {obj.name} in {mod.__name__}"
@@ -489,9 +567,20 @@ class FeatureIntegrator:
         ``app.extensions["splent_feature_commands"]`` keyed by feature short
         name (e.g. ``"mail"``).  The CLI reads this registry at runtime.
         """
+        commands_name = f"{import_name}.commands"
         try:
-            cmd_mod = importlib.import_module(f"{import_name}.commands")
-        except ModuleNotFoundError:
+            cmd_mod = importlib.import_module(commands_name)
+        except ModuleNotFoundError as e:
+            if e.name != commands_name:
+                # commands.py exists but needs a package nobody installed.
+                # Commands are auxiliary, so the feature still loads, but the
+                # reason its commands are missing must reach the log.
+                logger.warning(
+                    "Cannot import %s: it needs %s, which is not installed. "
+                    "The feature's CLI commands are not available.",
+                    commands_name,
+                    e.name,
+                )
             return
         except Exception as e:
             logger.warning("Error importing %s.commands: %s", import_name, e)
@@ -561,19 +650,64 @@ class FeatureLoader:
         a direct import, which works because pip already placed the package
         in site-packages.
         """
+        feature_dir = None
+        local_error = None
         try:
             feature_dir = self._resolver.resolve(self._features_dir, ref)
             src_root, _, _ = self._validator.validate(feature_dir, ref)
             self._importer.add_to_syspath(src_root)
-        except FeatureError:
-            # No local directory found — the feature must be pip-installed.
+        except FeatureError as e:
+            # No usable local directory: the feature must be pip-installed.
+            # In a built image every link dangles, so this stays quiet; the
+            # check after the import is what catches the dev case.
+            local_error = e
             logger.debug(
-                "No local directory for %s — assuming pip-installed package.",
+                "No local directory for %s (%s), assuming pip-installed package.",
                 ref.import_name(),
+                e,
             )
 
         import_name = ref.import_name()
-        module = self._importer.import_package(import_name)
+        try:
+            module = self._importer.import_package(import_name)
+        except FeatureError as e:
+            if local_error is None:
+                raise
+            raise FeatureError(
+                f"{e}. No usable local copy either: {local_error}"
+            ) from local_error
+        self._check_origin(module, import_name, feature_dir)
         self._importer.import_submodules(import_name)
 
         self._integrator.integrate(module, import_name)
+
+    def _check_origin(self, module, import_name: str, feature_dir: str | None) -> None:
+        """Report a feature that ran from a copy other than its product link.
+
+        The product link (pinned snapshot or editable checkout) is the copy
+        the product asked for. When the link is broken, or something imported
+        the package before its turn, Python takes whichever copy comes first
+        on sys.path, which in development is often the editable working copy
+        at the workspace root: a different version running without a word.
+        A package from site-packages is the production layout and is fine.
+        """
+        module_file = getattr(module, "__file__", None)
+        if feature_dir is None or not module_file:
+            return
+        expected_src = os.path.join(feature_dir, "src")
+        real_file = os.path.realpath(module_file)
+        if real_file.startswith(os.path.realpath(expected_src) + os.sep):
+            return
+        parts = set(real_file.split(os.sep)) | set(module_file.split(os.sep))
+        if parts & {"site-packages", "dist-packages"}:
+            return
+
+        message = (
+            f"{import_name} was imported from {os.path.dirname(module_file)}, "
+            f"not from the product's copy at {expected_src}. Another copy of "
+            f"the feature is ahead of it on sys.path, or the link is broken "
+            f"(run product:derive or check:product)."
+        )
+        if getattr(self._integrator, "strict", False):
+            raise FeatureError(message)
+        logger.warning(message)
