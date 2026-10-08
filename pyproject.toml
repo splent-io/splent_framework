@@ -24,6 +24,9 @@ dependencies = [
     "redis==5.2.1",
     "pymysql==1.1.1",
     "psutil==6.1.1",
+    # Not imported by the framework any more. Kept because released
+    # splent_feature_auth and splent_feature_apikeys import pytz without
+    # declaring it; drop it once those features declare it themselves.
     "pytz==2024.2",
     "flask-babel==4.0.0",
     "markdown-it-py[linkify]>=3.0",

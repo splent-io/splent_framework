@@ -2,6 +2,8 @@ import os
 import importlib.util
 from dotenv import load_dotenv
 
+from splent_framework.utils.pyproject_reader import normalize_splent_env
+
 load_dotenv()
 
 
@@ -43,7 +45,10 @@ class PathUtils:
         # guard with ``os.path.exists(...)`` simply skip the load and keep the
         # authoritative process environment untouched. If it ever is present, it
         # carries the correct production values, so loading it is still right.
-        if os.getenv("SPLENT_ENV", "dev").lower() == "prod":
+        # Read the way ConfigManager and the feature lists read it, so
+        # SPLENT_ENV=production picks the deploy file as it picks
+        # ProductionConfig.
+        if normalize_splent_env(os.getenv("SPLENT_ENV")) == "prod":
             return os.path.join(docker_dir, ".env.deploy")
 
         return os.path.join(docker_dir, ".env")

@@ -117,3 +117,101 @@ def test_other_feature_with_common_prefix_is_not_a_candidate(features_dir, resol
 
     with pytest.raises(FeatureError, match="Feature link not found"):
         resolver.resolve(str(features_dir), _ref("splent_feature_x@v1.0.0"))
+
+
+# ---------------------------------------------------------------------------
+# One warning per feature per app
+# ---------------------------------------------------------------------------
+#
+# Boot resolves every declared feature more than once: NamespaceManager puts
+# its src/ on sys.path up front, FeatureManager reads its contract, and the
+# loader loads it. Each pass used to warn about the same fallback version.
+
+FALLBACK_WARNING = (
+    "Using available version for splent_feature_x: splent_feature_x@v1.0.0"
+)
+
+
+def _fallback_layout(features_dir):
+    (features_dir / "splent_io" / "splent_feature_x@v1.0.0").mkdir()
+    return _ref("splent_feature_x@v3.0.0")
+
+
+def test_resolvers_sharing_a_report_set_warn_once(features_dir, caplog):
+    ref = _fallback_layout(features_dir)
+    reported = set()
+
+    with caplog.at_level(logging.DEBUG, logger=LOGGER):
+        for _ in range(3):
+            FeatureLinkResolver(reported=reported).resolve(str(features_dir), ref)
+
+    assert _messages(caplog, logging.WARNING) == [FALLBACK_WARNING]
+    # Still visible at DEBUG for whoever is tracing the passes.
+    assert _messages(caplog, logging.DEBUG).count(FALLBACK_WARNING) == 2
+
+
+def test_resolver_without_report_set_warns_every_time(features_dir, resolver, caplog):
+    ref = _fallback_layout(features_dir)
+
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        resolver.resolve(str(features_dir), ref)
+        resolver.resolve(str(features_dir), ref)
+
+    assert _messages(caplog, logging.WARNING) == [FALLBACK_WARNING] * 2
+
+
+def test_for_app_shares_the_report_set_per_app(features_dir, caplog):
+    from flask import Flask
+
+    ref = _fallback_layout(features_dir)
+    first, second = Flask("first"), Flask("second")
+
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        FeatureLinkResolver.for_app(first).resolve(str(features_dir), ref)
+        FeatureLinkResolver.for_app(first).resolve(str(features_dir), ref)
+        FeatureLinkResolver.for_app(second).resolve(str(features_dir), ref)
+
+    # Once for each app: a second app in the same process is told again.
+    assert _messages(caplog, logging.WARNING) == [FALLBACK_WARNING] * 2
+
+
+def test_boot_warns_once_for_a_missing_pinned_version(tmp_path, monkeypatch, caplog):
+    """NamespaceManager, the contract read and the loader all resolve the
+    feature; the operator is told about the fallback once."""
+    import sys
+    import uuid
+
+    from flask import Flask
+
+    from splent_framework.managers.feature_manager import FeatureManager
+    from splent_framework.managers.namespace_manager import NamespaceManager
+
+    tag = uuid.uuid4().hex[:8]
+    org_safe = f"u4dup_{tag}"
+    name = "splent_feature_dup"
+    ws = tmp_path / "ws"
+    product = ws / "dup_app"
+    pkg = product / "features" / org_safe / f"{name}@v1.0.0" / "src" / org_safe / name
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("")
+    (product / "pyproject.toml").write_text(
+        '[project]\nname = "dup_app"\nversion = "0.0.1"\n'
+        f'[tool.splent]\nfeatures = ["{org_safe}/{name}@v3.0.0"]\n'
+    )
+    monkeypatch.setenv("WORKING_DIR", str(ws))
+    monkeypatch.setenv("SPLENT_APP", "dup_app")
+    monkeypatch.delenv("SPLENT_ENV", raising=False)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+
+    app = Flask("dup_app")
+    try:
+        with caplog.at_level(logging.WARNING, logger=LOGGER):
+            NamespaceManager.init_app(app)
+            FeatureManager(app, strict=False).register_features()
+    finally:
+        for mod in list(sys.modules):
+            if mod == org_safe or mod.startswith(org_safe + "."):
+                del sys.modules[mod]
+
+    expected = f"Using available version for {name}: {name}@v1.0.0"
+    assert _messages(caplog, logging.WARNING).count(expected) == 1

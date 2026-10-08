@@ -138,3 +138,71 @@ def test_refine_service_unknown_base_raises(app):
 
     with pytest.raises(KeyError):
         refine_service(app, "Missing", Anything)
+
+
+def test_subclass_with_own_init_merges_on_top_of_an_earlier_refinement(app):
+    """A refiner that subclasses the original service and defines __init__
+    is accepted whichever refiner runs first. Registered unchanged when it
+    came first, it used to be rejected once another refiner had merged the
+    service, because it is not a subclass of that merged class."""
+
+    class WithTags:
+        def describe(self):
+            return super().describe() + "+tags"
+
+    class WithOwnRepo(NotesService):
+        def __init__(self):
+            BaseService.__init__(self, TagsRepository())
+
+        def title(self):
+            return "own"
+
+    refine_service(app, "NotesService", WithTags)
+    refine_service(app, "NotesService", WithOwnRepo)
+
+    cls = get_service_class(app, "NotesService")
+    assert issubclass(cls, WithOwnRepo)
+    assert issubclass(cls, WithTags)
+    svc = cls()
+    assert svc.describe() == "notes+tags"
+    assert svc.title() == "own"
+    assert svc.repository.name == "tags_repo"
+
+
+def test_both_orders_give_the_same_behaviour(app):
+    class WithTags:
+        def describe(self):
+            return super().describe() + "+tags"
+
+    class WithOwnRepo(NotesService):
+        def __init__(self):
+            BaseService.__init__(self, TagsRepository())
+
+    other = Flask("other_order")
+    register_service(other, "NotesService", NotesService)
+
+    refine_service(app, "NotesService", WithTags)
+    refine_service(app, "NotesService", WithOwnRepo)
+    refine_service(other, "NotesService", WithOwnRepo)
+    refine_service(other, "NotesService", WithTags)
+
+    for target in (app, other):
+        svc = get_service_class(target, "NotesService")()
+        assert svc.describe() == "notes+tags"
+        assert svc.repository.name == "tags_repo"
+
+
+def test_unrelated_init_is_still_rejected_after_a_merge(app):
+    class WithTags:
+        pass
+
+    class Unrelated(BaseService):
+        def __init__(self):
+            super().__init__(TagsRepository())
+
+    refine_service(app, "NotesService", WithTags)
+    merged = get_service_class(app, "NotesService")
+
+    with pytest.raises(FeatureError, match="does not support __init__"):
+        refine_service(app, "NotesService", Unrelated)
+    assert get_service_class(app, "NotesService") is merged

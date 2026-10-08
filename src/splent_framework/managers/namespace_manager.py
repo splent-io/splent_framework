@@ -43,7 +43,13 @@ class NamespaceManager:
             features_dir = os.path.join(
                 working_dir, os.environ["SPLENT_APP"], "features"
             )
-            NamespaceManager._add_declared_features(features_dir, refs)
+            NamespaceManager._add_declared_features(
+                features_dir,
+                refs,
+                FeatureLinkResolver.for_app(app)
+                if app is not None
+                else FeatureLinkResolver(),
+            )
 
         # Always try to import the namespace packages. In production,
         # pip-installed features make splent_io available without any
@@ -84,13 +90,17 @@ class NamespaceManager:
         return refs
 
     @staticmethod
-    def _add_declared_features(features_dir: str, refs: list[FeatureRef]) -> None:
+    def _add_declared_features(
+        features_dir: str,
+        refs: list[FeatureRef],
+        resolver: FeatureLinkResolver | None = None,
+    ) -> None:
         """Insert the src/ of each declared feature that resolves on disk.
 
         Resolved the same way FeatureLoader resolves it, through the
         product's link, so the path is the one the loader adds later.
         """
-        resolver = FeatureLinkResolver()
+        resolver = resolver or FeatureLinkResolver()
         validator = FeatureStructureValidator()
         for ref in refs:
             try:

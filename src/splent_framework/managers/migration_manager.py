@@ -144,12 +144,20 @@ class MigrationManager:
 
         The dict is ordered according to the UVL dependency constraints so that
         features are migrated after their dependencies (e.g. auth before profile).
+
+        Returns ``{}`` when SPLENT_APP is unset or the product has no
+        pyproject.toml. Raises FeatureError, as FeatureManager does, when the
+        pyproject cannot be read (invalid TOML, a feature list that is not a
+        list, or one package declared with two versions).
         """
         from splent_framework.utils.path_utils import PathUtils
         from splent_framework.utils.pyproject_reader import PyprojectReader
         from splent_framework.utils.uvl_resolver import resolve_product_uvl
         from splent_framework.managers.feature_order import FeatureLoadOrderResolver
-        from splent_framework.managers.feature_loader import FeatureEntryParser
+        from splent_framework.managers.feature_loader import (
+            FeatureEntryParser,
+            FeatureError,
+        )
 
         splent_app = os.getenv("SPLENT_APP")
         if not splent_app:
@@ -157,12 +165,18 @@ class MigrationManager:
 
         product_dir = os.path.join(PathUtils.get_working_dir(), splent_app)
 
+        # Reported the way FeatureManager._read_features reports it. A product
+        # without a pyproject has nothing to migrate, but one that cannot be
+        # read (invalid TOML, a feature list that is not a list, one package
+        # pinned twice) must not pass for "no migrations found".
         try:
             reader = PyprojectReader.for_product(product_dir)
             env = os.getenv("SPLENT_ENV")
             features_raw = reader.features_for_env(env)
-        except (FileNotFoundError, RuntimeError):
+        except FileNotFoundError:
             return {}
+        except (RuntimeError, ValueError) as e:
+            raise FeatureError(f"Failed to parse features: {e}") from e
 
         if not features_raw:
             return {}

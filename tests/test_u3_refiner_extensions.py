@@ -57,14 +57,23 @@ def isolated():
 @pytest.fixture
 def applied(monkeypatch):
     """Record apply_model_mixin calls instead of touching SQLAlchemy."""
-    calls = []
+    calls = _Calls()
 
-    def record(model_name, mixin_cls):
+    def record(model_name, mixin_cls, *, refiner=None):
         calls.append((model_name, mixin_cls))
+        calls.refiners.append(refiner)
         return True
 
     monkeypatch.setattr(model_extender, "apply_model_mixin", record)
     return calls
+
+
+class _Calls(list):
+    """The (model, mixin) pairs applied, plus the refiner passed with each."""
+
+    def __init__(self):
+        super().__init__()
+        self.refiners = []
 
 
 def _package(src_root, org, name, files):
@@ -214,11 +223,12 @@ def test_mixin_is_applied_before_the_refiners_init_feature(
     tmp_path, app, isolated, monkeypatch
 ):
     events = app.config.setdefault("U3_EVENTS", [])
-    monkeypatch.setattr(
-        model_extender,
-        "apply_model_mixin",
-        lambda model_name, mixin_cls: events.append(("mixin", model_name)),
-    )
+
+    def record(model_name, mixin_cls, **kw):
+        events.append(("mixin", model_name))
+        return True
+
+    monkeypatch.setattr(model_extender, "apply_model_mixin", record)
     org = f"u3order_{uuid.uuid4().hex[:8]}"
     features_dir = tmp_path / "product" / "features"
     _pinned(
@@ -294,6 +304,87 @@ def test_missing_mixin_class_warns_in_lenient_and_raises_in_strict(
         FeatureIntegrator(app, strict=True, registry=registry)._apply_model_extensions(
             import_name
         )
+
+
+def _refiner_with_mixin(features_dir, org, models_body, extra_files=None):
+    _pinned(
+        features_dir, org, "splent_feature_b", {"__init__.py": _blueprint_init("b")}
+    )
+    _pinned(
+        features_dir,
+        org,
+        "splent_feature_r",
+        {
+            "__init__.py": _blueprint_init("r"),
+            "models.py": models_body,
+            **(extra_files or {}),
+        },
+    )
+    registry = RefinementRegistry()
+    registry.register(
+        RefinementEntry(
+            refiner="splent_feature_r",
+            base="splent_feature_b",
+            category="model",
+            target="B",
+            replacement="RefMixin",
+            refiner_import=f"{org}.splent_feature_r",
+        )
+    )
+    return registry
+
+
+def test_mixin_that_applies_nothing_is_warned(
+    tmp_path, app, isolated, monkeypatch, caplog
+):
+    """apply_model_mixin returns False when the target model is not mapped or
+    nothing in the mixin could be applied. The refiner's columns are then
+    missing, and the loader used to carry on without a word."""
+    monkeypatch.setattr(model_extender, "apply_model_mixin", lambda *a, **kw: False)
+    org = f"u3false_{uuid.uuid4().hex[:8]}"
+    features_dir = tmp_path / "product" / "features"
+    registry = _refiner_with_mixin(features_dir, org, MIXIN_MODELS.format(where="r"))
+
+    with caplog.at_level("WARNING", logger="splent_framework.managers.feature_loader"):
+        _load(features_dir, app, registry, f"{org}/splent_feature_b@v1.0.0")
+        _load(features_dir, app, registry, f"{org}/splent_feature_r@v1.0.0")
+
+    warnings = [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelname == "WARNING" and "RefMixin" in r.getMessage()
+    ]
+    assert len(warnings) == 1
+    assert "B" in warnings[0] and "splent_feature_r" in warnings[0]
+
+
+def test_mixin_columns_are_tagged_with_the_refiner_not_the_mixin_module(
+    tmp_path, app, applied, isolated
+):
+    """A refiner may take its mixin from a shared module of another package.
+    The columns still belong to the refiner that declared the extension, so
+    the refiner is passed explicitly instead of being guessed from
+    mixin_cls.__module__."""
+    tag = uuid.uuid4().hex[:8]
+    org = f"u3shared_{tag}"
+    shared = f"u3sharedmixins_{tag}"
+    shared_root = tmp_path / "shared_src"
+    (shared_root / shared).mkdir(parents=True)
+    (shared_root / shared / "__init__.py").write_text("")
+    (shared_root / shared / "mixins.py").write_text("class RefMixin:\n    EXTRA = 1\n")
+    sys.path.insert(0, str(shared_root))
+    importlib.invalidate_caches()
+
+    features_dir = tmp_path / "product" / "features"
+    registry = _refiner_with_mixin(
+        features_dir, org, f"from {shared}.mixins import RefMixin  # noqa: F401\n"
+    )
+    _load(features_dir, app, registry, f"{org}/splent_feature_b@v1.0.0")
+    _load(features_dir, app, registry, f"{org}/splent_feature_r@v1.0.0")
+
+    assert [name for name, _ in applied] == ["B"]
+    assert applied[0][1].__module__ == f"{shared}.mixins"
+    assert applied.refiners == ["splent_feature_r"]
 
 
 # ---------------------------------------------------------------------------

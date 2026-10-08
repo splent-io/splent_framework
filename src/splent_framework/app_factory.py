@@ -1,5 +1,5 @@
 """
-SPLENT App Factory — the canonical way to create a SPLENT product application.
+SPLENT App Factory, the canonical way to create a SPLENT product application.
 
 Usage in a product's __init__.py::
 
@@ -13,7 +13,7 @@ Usage in a product's __init__.py::
 DevelopmentConfig). Pass a name only to force one, as the tests do.
 
 The factory initialises all framework subsystems in the correct order.
-Products should not import individual managers — the factory handles it.
+Products should not import individual managers. The factory handles them.
 """
 
 import logging
@@ -35,7 +35,7 @@ from splent_framework.managers.proxy_manager import ProxyManager
 
 logger = logging.getLogger(__name__)
 
-# Initialisation pipeline — order matters.
+# Initialisation pipeline. Order matters.
 # Each step is a (label, callable) pair.  The callable receives (app, **kwargs).
 _PIPELINE = [
     ("namespaces", lambda app, **kw: NamespaceManager.init_app(app)),

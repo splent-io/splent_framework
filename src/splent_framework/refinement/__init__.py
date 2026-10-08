@@ -56,6 +56,9 @@ def refine_service(app, service_name: str, replacement_cls: type) -> None:
     - A plain class (no ``__init__``) is merged with the base service, so
       its methods win and ``super()`` reaches the base service.
     - A class that already subclasses the base service is registered as is.
+      If another refiner has merged the service first, the class is merged
+      on top of that refinement instead, so the result does not depend on
+      which refiner loads first.
     - A class that defines its own ``__init__`` without subclassing the base
       service is rejected at startup with ``FeatureError``: merged with the
       base, its ``super().__init__(...)`` would reach the base service's
@@ -82,6 +85,16 @@ def refine_service(app, service_name: str, replacement_cls: type) -> None:
         register_service(app, service_name, replacement_cls)
         return
 
+    # A subclass of the service as it was before any refine_service merge,
+    # with its own __init__, is accepted when it comes first (registered
+    # unchanged above). It is accepted after another refiner's merge as
+    # well, by merging it on top of that class: its __init__ was written for
+    # the original service, which the merged class still ends in.
+    original = _original_service(base_cls)
+    if original is not base_cls and issubclass(replacement_cls, original):
+        _register_merged(app, service_name, replacement_cls, base_cls)
+        return
+
     own_init = [
         klass.__name__
         for klass in replacement_cls.__mro__
@@ -104,6 +117,23 @@ def refine_service(app, service_name: str, replacement_cls: type) -> None:
             "See the service locator documentation."
         )
 
+    _register_merged(app, service_name, replacement_cls, base_cls)
+
+
+# Set on each class refine_service builds: the class it was merged on top of.
+_MERGED_ON = "__splent_refines__"
+
+
+def _original_service(cls: type) -> type:
+    """The service class before any refine_service merge built on it."""
+    while _MERGED_ON in vars(cls):
+        cls = vars(cls)[_MERGED_ON]
+    return cls
+
+
+def _register_merged(
+    app, service_name: str, replacement_cls: type, base_cls: type
+) -> None:
     # Build a class that inherits from the replacement first (so its
     # methods win) and then from the base (so super() chains correctly).
     # This preserves Python 3 implicit super() because the original
@@ -111,6 +141,6 @@ def refine_service(app, service_name: str, replacement_cls: type) -> None:
     merged = type(
         replacement_cls.__name__,
         (replacement_cls, base_cls),
-        {},
+        {_MERGED_ON: base_cls},
     )
     register_service(app, service_name, merged)

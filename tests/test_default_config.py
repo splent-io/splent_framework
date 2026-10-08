@@ -114,7 +114,9 @@ class TestTestingConfig:
         assert "prod_db" not in cfg.SQLALCHEMY_DATABASE_URI
 
     def test_session_type_not_in_testing_config(self):
+        # SESSION_TYPE comes from a session feature, never from the profile.
         cfg = TestingConfig()
+        assert not hasattr(cfg, "SESSION_TYPE")
         assert not hasattr(cfg, "SESSION_FILE_DIR")
 
 

@@ -1,5 +1,5 @@
 """
-Tests for ConfigManager.init_app — verifies it returns the manager instance.
+Tests for ConfigManager.init_app, which must return the manager instance.
 """
 
 import pytest

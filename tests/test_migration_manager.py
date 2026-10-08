@@ -435,3 +435,74 @@ class TestGetCurrentFeatureRevision:
             MigrationManager.get_current_feature_revision("splent_feature_auth", engine)
             is None
         )
+
+
+# ---------------------------------------------------------------------------
+# Tests: a malformed product pyproject is reported, not read as "no features"
+# ---------------------------------------------------------------------------
+
+
+class TestMalformedProductPyproject:
+    """FeatureManager turns an unreadable feature list into FeatureError
+    ("Failed to parse features: ..."). The migration lookup reports it the
+    same way. Returning {} made db:upgrade print "No feature migrations
+    found" and exit 0 on a product it never read, and a version conflict or
+    a feature list that is not a list escaped as a raw ValueError."""
+
+    def _product(self, tmp_path, monkeypatch, body):
+        monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+        monkeypatch.setenv("SPLENT_APP", "test_app")
+        monkeypatch.delenv("SPLENT_ENV", raising=False)
+        product = tmp_path / "test_app"
+        product.mkdir()
+        (product / "pyproject.toml").write_text(
+            '[project]\nname = "test_app"\nversion = "1.0.0"\n' + body
+        )
+
+    def test_version_conflict_raises_feature_error(self, tmp_path, monkeypatch):
+        from splent_framework.managers.feature_loader import FeatureError
+        from splent_framework.managers.migration_manager import MigrationManager
+
+        self._product(
+            tmp_path,
+            monkeypatch,
+            "[tool.splent]\nfeatures = ["
+            '"splent-io/splent_feature_auth@v1.0.0", '
+            '"splent-io/splent_feature_auth@v2.0.0"]\n',
+        )
+
+        with pytest.raises(FeatureError, match="Failed to parse features.*twice"):
+            MigrationManager.get_all_feature_migration_dirs()
+
+    def test_feature_list_that_is_not_a_list_raises_feature_error(
+        self, tmp_path, monkeypatch
+    ):
+        from splent_framework.managers.feature_loader import FeatureError
+        from splent_framework.managers.migration_manager import MigrationManager
+
+        self._product(
+            tmp_path,
+            monkeypatch,
+            '[tool.splent]\nfeatures = "splent-io/splent_feature_auth@v1.0.0"\n',
+        )
+
+        with pytest.raises(FeatureError, match="Failed to parse features.*list"):
+            MigrationManager.get_all_feature_migration_dirs()
+
+    def test_invalid_toml_raises_feature_error(self, tmp_path, monkeypatch):
+        from splent_framework.managers.feature_loader import FeatureError
+        from splent_framework.managers.migration_manager import MigrationManager
+
+        self._product(tmp_path, monkeypatch, "[tool.splent\nfeatures = [\n")
+
+        with pytest.raises(FeatureError, match="Failed to parse features.*TOML"):
+            MigrationManager.get_all_feature_migration_dirs()
+
+    def test_missing_product_pyproject_still_returns_empty(self, tmp_path, monkeypatch):
+        from splent_framework.managers.migration_manager import MigrationManager
+
+        monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+        monkeypatch.setenv("SPLENT_APP", "test_app")
+        (tmp_path / "test_app").mkdir()
+
+        assert MigrationManager.get_all_feature_migration_dirs() == {}

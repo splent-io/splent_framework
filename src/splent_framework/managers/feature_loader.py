@@ -108,7 +108,26 @@ class FeatureLinkResolver:
     """Locate the symlink (or plain directory) for a feature on the filesystem.
 
     Falls back to the first installed version when the exact version is absent.
+
+    Boot resolves each feature several times (NamespaceManager, the contract
+    read, the loader). Resolvers built with :meth:`for_app` share one record
+    per app, so a fallback to another version is warned about once per
+    feature per app and logged at DEBUG on the later passes.
     """
+
+    # app.extensions key holding the features already warned about.
+    _REPORTED_KEY = "splent_version_fallbacks"
+
+    def __init__(self, reported: set | None = None) -> None:
+        self._reported = reported
+
+    @classmethod
+    def for_app(cls, app) -> "FeatureLinkResolver":
+        """A resolver that shares its fallback warnings with the app's others."""
+        extensions = getattr(app, "extensions", None)
+        if not isinstance(extensions, dict):
+            return cls()
+        return cls(reported=extensions.setdefault(cls._REPORTED_KEY, set()))
 
     def resolve(self, features_dir: str, ref: FeatureRef) -> str:
         """Return the resolved path to the feature directory.
@@ -145,6 +164,7 @@ class FeatureLinkResolver:
             log = (
                 logger.debug
                 if os.path.basename(chosen) == os.path.basename(expected)
+                or not self._first_report(ref, chosen)
                 else logger.warning
             )
             log(
@@ -154,6 +174,16 @@ class FeatureLinkResolver:
             )
             return chosen
         raise FeatureError(f"Feature link not found: {expected}")
+
+    def _first_report(self, ref: FeatureRef, chosen: str) -> bool:
+        """True the first time this fallback is seen by the shared record."""
+        if self._reported is None:
+            return True
+        key = (ref.org_safe, ref.name, os.path.basename(chosen))
+        if key in self._reported:
+            return False
+        self._reported.add(key)
+        return True
 
 
 # ---------------------------------------------------------------------------
@@ -335,7 +365,20 @@ class FeatureIntegrator:
                     raise FeatureError(message) from e
                 logger.warning(message)
                 continue
-            model_extender.apply_model_mixin(entry.target, mixin_cls)
+            # The refiner is named, not guessed from mixin_cls.__module__: a
+            # mixin taken from a shared module still belongs to the refiner
+            # that declared the extension, and its migrations own the columns.
+            if not model_extender.apply_model_mixin(
+                entry.target, mixin_cls, refiner=feature_name
+            ):
+                logger.warning(
+                    "Model mixin %s declared by %s added nothing to %s. The "
+                    "model is not mapped or the mixin has nothing to apply, "
+                    "so the refinement's columns are missing.",
+                    entry.replacement,
+                    feature_name,
+                    entry.target,
+                )
 
     def _import_route_extensions(self, import_name: str) -> None:
         """Import the route modules refiners declared for this BASE feature.

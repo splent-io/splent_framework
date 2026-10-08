@@ -124,6 +124,7 @@ class FeatureManager:
         loader = FeatureLoader(
             features_dir,
             FeatureIntegrator(self._app, strict=self._strict, registry=registry),
+            resolver=FeatureLinkResolver.for_app(self._app),
         )
         loaded: list[tuple[str, FeatureRef]] = []
         for entry in ordered:
@@ -479,7 +480,7 @@ class FeatureManager:
 
         Raises FeatureError naming the feature and file on invalid TOML.
         """
-        resolver = FeatureLinkResolver()
+        resolver = FeatureLinkResolver.for_app(self._app)
         try:
             feature_dir = resolver.resolve(features_dir, ref)
         except FeatureError:
