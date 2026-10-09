@@ -3,7 +3,9 @@ Per-feature autogenerate ownership (feature_env.py).
 
 A feature autogenerates only its own tables, and a base feature never
 autogenerates the columns a refiner injected into its models with a mixin:
-those belong to the refiner's own migration.
+those belong to the refiner's own migration. A refiner, in turn, sees only
+those columns on the base table: it never creates, drops or alters the
+base table's own columns.
 """
 
 import pytest
@@ -88,7 +90,9 @@ def refined(fresh_db):
         {
             "__module__": f"splent_io.{REFINER}.models",
             "edition_id": db.Column(
-                db.Integer, db.ForeignKey("edition.id"), index=True
+                db.Integer,
+                db.ForeignKey("edition.id", ondelete="SET NULL"),
+                index=True,
             ),
         },
     )
@@ -185,13 +189,20 @@ def test_another_refiner_columns_are_excluded_for_a_refiner(refined):
     assert include(col, "edition_id", "column", False, None) is False
 
 
-def _create_table_script(feature, tables, metadata, revision_filter=None):
-    """Autogenerate on an empty DB and render the upgrade script."""
+def _create_table_script(feature, tables, metadata, revision_filter=None, engine=None):
+    """Autogenerate (on an empty DB by default) and render the upgrade script.
+
+    The scope is the one run_feature_migrations uses.
+    """
     from alembic.autogenerate import produce_migrations, render_python_code
     from alembic.operations import ops
 
-    engine = sa.create_engine("sqlite://")
-    include = feature_env.build_include_object(feature, tables, metadata)
+    if engine is None:
+        engine = sa.create_engine("sqlite://")
+    own, refined_tables = feature_env.feature_scope(feature, tables, metadata)
+    include = feature_env.build_include_object(
+        feature, own, metadata, refined_tables=refined_tables
+    )
     with engine.connect() as conn:
         ctx = MigrationContext.configure(
             conn, opts={"include_object": include, "target_metadata": metadata}
@@ -219,11 +230,273 @@ def test_base_create_table_leaves_out_refiner_columns(refined):
     assert "edition_id" in refined.metadata.tables["events"].c
 
 
-def test_refiner_create_table_keeps_its_own_columns(refined):
+@pytest.mark.parametrize("tables", [set(), {"edition", "events"}])
+def test_refiner_never_creates_the_base_table(refined, tables):
+    """On an empty DB the refiner creates its own table, never the base's."""
     revision_filter = feature_env.build_revision_filter(REFINER, refined.metadata)
-    _, code = _create_table_script(
-        REFINER, {"edition", "events"}, refined.metadata, revision_filter
+    create_ops, code = _create_table_script(
+        REFINER, tables, refined.metadata, revision_filter
     )
 
-    assert "edition_id" in code
-    assert "edition.id" in code
+    assert [o.table_name for o in create_ops] == ["edition"]
+    assert "'events'" not in code
+    assert "'title'" not in code
+
+
+# ---------------------------------------------------------------------------
+# Refiner scope: own tables plus the columns its mixins inject
+# ---------------------------------------------------------------------------
+
+
+def _scoped_diff(engine, metadata, feature, tables):
+    own, refined_tables = feature_env.feature_scope(feature, tables, metadata)
+    include = feature_env.build_include_object(
+        feature, own, metadata, refined_tables=refined_tables
+    )
+    with engine.connect() as conn:
+        ctx = MigrationContext.configure(
+            conn, opts={"include_object": include, "compare_type": True}
+        )
+        return compare_metadata(ctx, metadata)
+
+
+def _summary(diffs):
+    """(kind, name) for every diff, flattening modify_* groups."""
+    out = []
+    for d in diffs:
+        if isinstance(d, list):
+            out += [(m[0], m[3]) for m in d]
+        elif d[0] in ("add_column", "remove_column"):
+            out.append((d[0], d[3].name))
+        elif d[0] in ("add_table", "remove_table"):
+            out.append((d[0], d[1].name))
+        elif d[0] in ("add_fk", "remove_fk"):
+            out.append((d[0], d[1].referred_table.name))
+        else:
+            out.append((d[0], d[1].name))
+    return out
+
+
+def _migrated_db(extra_events_columns=""):
+    """A database where the base and the refiner have both migrated."""
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE edition (id INTEGER NOT NULL PRIMARY KEY)")
+        # A table-level FOREIGN KEY, as alembic writes it: SQLite does not
+        # reflect the ON DELETE of an inline REFERENCES.
+        conn.exec_driver_sql(
+            "CREATE TABLE events (id INTEGER NOT NULL PRIMARY KEY, title VARCHAR(50), "
+            f"edition_id INTEGER{extra_events_columns}, "
+            "FOREIGN KEY(edition_id) REFERENCES edition (id) ON DELETE SET NULL)"
+        )
+        conn.exec_driver_sql("CREATE INDEX ix_events_edition_id ON events (edition_id)")
+    return engine
+
+
+def _base_only_db():
+    """A database where only the base's own migration has run."""
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TABLE events (id INTEGER NOT NULL PRIMARY KEY, title VARCHAR(50))"
+        )
+    return engine
+
+
+@pytest.mark.parametrize("tables", [set(), {"events"}, {"edition", "events"}])
+def test_feature_scope_splits_own_and_refined_tables(refined, tables):
+    scope = feature_env.feature_scope(REFINER, tables, refined.metadata)
+    assert scope == ({"edition"}, {"events"})
+
+
+def test_feature_scope_of_the_base_has_no_refined_tables(refined):
+    assert feature_env.feature_scope(BASE, set(), refined.metadata) == (
+        {"events"},
+        set(),
+    )
+    assert feature_env.feature_scope(BASE, {"events"}, refined.metadata) == (
+        {"events"},
+        set(),
+    )
+
+
+def test_feature_scope_keeps_an_unmapped_explicit_table_as_own(refined):
+    own, refined_tables = feature_env.feature_scope(
+        REFINER, {"legacy_link"}, refined.metadata
+    )
+    assert own == {"edition", "legacy_link"}
+    assert refined_tables == {"events"}
+
+
+def test_explicit_feature_tables_no_longer_disable_auto_detect(refined):
+    """{"events"} is what feature:refine wrote up to CLI 1.26: the refiner's
+    own tables, even one added to models.py later, stay in scope."""
+    _model(refined, "EditionPhoto", f"splent_io.{REFINER}.models", "edition_photo")
+
+    own, refined_tables = feature_env.feature_scope(
+        REFINER, {"events"}, refined.metadata
+    )
+    assert own == {"edition", "edition_photo"}
+    assert refined_tables == {"events"}
+
+
+@pytest.mark.parametrize("tables", [set(), {"events"}, {"edition", "events"}])
+def test_refiner_autogenerates_its_injected_column(refined, tables):
+    """With only the base migrated, the refiner adds its own table and the
+    column it injects, with the index and the foreign key, and nothing else."""
+    revision_filter = feature_env.build_revision_filter(REFINER, refined.metadata)
+    create_ops, code = _create_table_script(
+        REFINER, tables, refined.metadata, revision_filter, engine=_base_only_db()
+    )
+
+    assert [o.table_name for o in create_ops] == ["edition"]
+    assert "op.add_column('events', sa.Column('edition_id'" in code
+    assert "op.create_index(op.f('ix_events_edition_id'), 'events'" in code
+    assert (
+        "op.create_foreign_key(None, 'events', 'edition', ['edition_id'], ['id'], "
+        "ondelete='SET NULL')" in code
+    )
+    assert "'title'" not in code
+
+
+@pytest.mark.parametrize("tables", [set(), {"events"}])
+def test_migrated_db_gives_an_empty_diff_for_base_and_refiner(refined, tables):
+    for feature in (BASE, REFINER):
+        assert _scoped_diff(_migrated_db(), refined.metadata, feature, tables) == []
+
+
+def test_refiner_does_not_capture_base_pending_columns(refined):
+    refined.metadata.tables["events"].append_column(
+        sa.Column("location", sa.String(80))
+    )
+
+    for tables in (set(), {"events"}, {"edition", "events"}):
+        assert _scoped_diff(_migrated_db(), refined.metadata, REFINER, tables) == []
+    assert _summary(_scoped_diff(_migrated_db(), refined.metadata, BASE, set())) == [
+        ("add_column", "location")
+    ]
+
+
+def test_refiner_does_not_drop_unknown_columns_of_the_base_table(refined):
+    engine = _migrated_db(", legacy_flag BOOLEAN")
+    for tables in (set(), {"events"}, {"edition", "events"}):
+        assert _scoped_diff(engine, refined.metadata, REFINER, tables) == []
+
+
+def test_refiner_column_type_change_is_detected(refined):
+    refined.metadata.tables["events"].c.edition_id.type = sa.BigInteger()
+
+    diffs = _scoped_diff(_migrated_db(), refined.metadata, REFINER, set())
+    assert _summary(diffs) == [("modify_type", "edition_id")]
+    assert _scoped_diff(_migrated_db(), refined.metadata, BASE, set()) == []
+
+
+STAFF = "splent_feature_edition_staff"
+
+
+@pytest.fixture
+def two_refiners(refined):
+    """editions and edition_staff both inject a column into events."""
+    db = refined
+    _model(db, "StaffMember", f"splent_io.{STAFF}.models", "staff_member")
+    mixin = type(
+        "EventStaffMixin",
+        (),
+        {
+            "__module__": f"splent_io.{STAFF}.models",
+            "staff_id": db.Column(
+                db.Integer, db.ForeignKey("staff_member.id"), index=True
+            ),
+        },
+    )
+    assert model_extender.apply_model_mixin("Events", mixin) is True
+    return db
+
+
+def _two_refiners_db(with_staff=True):
+    engine = _migrated_db(
+        ", staff_id INTEGER REFERENCES staff_member(id)" if with_staff else ""
+    )
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TABLE staff_member (id INTEGER NOT NULL PRIMARY KEY)"
+        )
+        if with_staff:
+            conn.exec_driver_sql("CREATE INDEX ix_events_staff_id ON events (staff_id)")
+    return engine
+
+
+def test_two_refiners_on_one_table_stay_apart(two_refiners):
+    metadata = two_refiners.metadata
+    for feature in (BASE, REFINER, STAFF):
+        assert _scoped_diff(_two_refiners_db(), metadata, feature, set()) == []
+
+    engine = _two_refiners_db(with_staff=False)
+    assert _scoped_diff(engine, metadata, BASE, set()) == []
+    assert _scoped_diff(engine, metadata, REFINER, set()) == []
+    assert sorted(_summary(_scoped_diff(engine, metadata, STAFF, set()))) == [
+        ("add_column", "staff_id"),
+        ("add_fk", "staff_member"),
+        ("add_index", "ix_events_staff_id"),
+    ]
+
+
+def test_include_object_derives_refined_tables_from_the_tags(refined):
+    """A direct caller passing a flat set still gets the refined-table rules."""
+    include = feature_env.build_include_object(
+        REFINER, {"edition", "events"}, refined.metadata
+    )
+    table = refined.metadata.tables["events"]
+
+    assert include(table, "events", "table", False, None) is False
+    assert include(table, "events", "table", False, table) is True
+    assert include(table, "events", "table", True, None) is False
+    assert include(table.c.title, "title", "column", False, None) is False
+    assert include(table.c.edition_id, "edition_id", "column", False, None) is True
+    edition = refined.metadata.tables["edition"]
+    assert include(edition, "edition", "table", False, None) is True
+
+
+def test_run_feature_migrations_uses_the_feature_scope(refined, monkeypatch):
+    """run_feature_migrations hands alembic the scope of feature_scope."""
+    from flask import Flask
+
+    configured = {}
+
+    class _Config:
+        config_file_name = None
+
+    class _Context:
+        config = _Config()
+
+        @staticmethod
+        def is_offline_mode():
+            return True
+
+        @staticmethod
+        def configure(**kwargs):
+            configured.update(kwargs)
+
+        @staticmethod
+        def begin_transaction():
+            import contextlib
+
+            return contextlib.nullcontext()
+
+        @staticmethod
+        def run_migrations():
+            pass
+
+    monkeypatch.setattr(feature_env, "context", _Context)
+    app = Flask(__name__)
+    app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite://"
+    with app.app_context():
+        feature_env.run_feature_migrations(REFINER, {"events"})
+
+    include = configured["include_object"]
+    table = refined.metadata.tables["events"]
+    edition = refined.metadata.tables["edition"]
+    assert include(edition, "edition", "table", False, None) is True
+    assert include(table, "events", "table", False, None) is False
+    assert include(table.c.title, "title", "column", False, table.c.title) is False
+    assert include(table.c.edition_id, "edition_id", "column", False, None) is True
