@@ -29,16 +29,24 @@ Algorithm
 
 4. Return the original pyproject entries reordered by the sorted indices.
 
-Falls back to the original pyproject.toml order (with a debug log) when:
-  - No UVL file path is given
-  - The UVL file does not exist on disk
-  - The UVL defines no constraints that apply to the active feature set
+Refinements count too. A refiner always loads after the feature it refines.
+The caller passes ``refines`` ({refiner package: base package}), read from
+the same metadata the refinement registry uses (each feature's pyproject.toml
+in development, the product's splent.contracts.json in a built image). Each
+pair whose two features are active adds the edge base -> refiner, with or
+without a UVL.
+
+Falls back to the original pyproject.toml order (with a debug log) when no
+edge applies to the active feature set, that is with no UVL file (or none on
+disk), no UVL constraint between active features and no refinement between
+them.
 """
 
 import heapq
 import logging
 import os
 import re
+from collections.abc import Mapping
 from pathlib import Path
 
 from splent_framework.managers.feature_loader import FeatureEntryParser, FeatureError
@@ -51,13 +59,14 @@ class FeatureLoadOrderResolver:
     Resolve the correct load order for features declared in pyproject.toml.
 
     If feature A declares 'A => B' in the UVL (A requires B), B is guaranteed
-    to be loaded before A.  Independent features preserve their original
-    pyproject.toml order (stable sort).
+    to be loaded before A, and a refiner is loaded after the feature it
+    refines.  Independent features preserve their original pyproject.toml
+    order (stable sort).
 
     Usage::
 
         resolver = FeatureLoadOrderResolver()
-        ordered = resolver.resolve(features_raw, uvl_path)
+        ordered = resolver.resolve(features_raw, uvl_path, refines=refines)
     """
 
     def __init__(self, parser: FeatureEntryParser | None = None) -> None:
@@ -67,12 +76,20 @@ class FeatureLoadOrderResolver:
     # Public API
     # ------------------------------------------------------------------
 
-    def resolve(self, features_raw: list[str], uvl_path: str | None) -> list[str]:
-        """Return *features_raw* reordered to respect UVL dependency constraints.
+    def resolve(
+        self,
+        features_raw: list[str],
+        uvl_path: str | None,
+        *,
+        refines: Mapping[str, str] | None = None,
+    ) -> list[str]:
+        """Return *features_raw* reordered to respect UVL constraints and refinements.
 
         Args:
             features_raw: Raw feature entries from pyproject.toml.
             uvl_path:     Absolute path to the product's .uvl file, or None.
+            refines:      {refiner package name: base package name}, from each
+                          feature's refinement metadata. Optional.
 
         Returns:
             Reordered list. Independent features keep their original order.
@@ -83,25 +100,30 @@ class FeatureLoadOrderResolver:
         if not features_raw:
             return features_raw
 
-        if not uvl_path or not os.path.isfile(uvl_path):
-            if uvl_path:
-                logger.debug(
-                    "UVL not found at %s — preserving pyproject.toml load order",
-                    uvl_path,
-                )
+        package_map: dict[str, str] = {}
+        constraints: list[tuple[str, str]] = []
+        if uvl_path and os.path.isfile(uvl_path):
+            uvl_text = Path(uvl_path).read_text(encoding="utf-8", errors="replace")
+            package_map = self._parse_package_map(uvl_text)
+            constraints = self._parse_constraints(uvl_text)
+        elif uvl_path:
+            logger.debug(
+                "UVL not found at %s. Only refinements order the features.",
+                uvl_path,
+            )
+
+        if not constraints and not refines:
             return features_raw
 
-        uvl_text = Path(uvl_path).read_text(encoding="utf-8", errors="replace")
-        package_map = self._parse_package_map(uvl_text)
-        constraints = self._parse_constraints(uvl_text)
-
-        if not constraints:
-            return features_raw
-
-        ordered = self._topological_sort(features_raw, package_map, constraints)
+        ordered = self._topological_sort(
+            features_raw, package_map, constraints, refines=refines
+        )
         if ordered != features_raw:
             reordered = [self._parser.parse(e).name for e in ordered]
-            logger.info("Feature load order resolved by UVL constraints: %s", reordered)
+            logger.info(
+                "Feature load order resolved by UVL constraints and refinements: %s",
+                reordered,
+            )
         return ordered
 
     # ------------------------------------------------------------------
@@ -154,6 +176,8 @@ class FeatureLoadOrderResolver:
         features_raw: list[str],
         package_map: dict[str, str],  # {short_name → package_name}
         constraints: list[tuple[str, str]],  # [(requirer_short, required_short)]
+        *,
+        refines: Mapping[str, str] | None = None,  # {refiner_pkg → base_pkg}
     ) -> list[str]:
         """Stable Kahn topological sort over *features_raw*.
 
@@ -211,6 +235,23 @@ class FeatureLoadOrderResolver:
                 requirer_pkg,
             )
 
+        # A refiner loads after the feature it refines.
+        refinement_edges: list[tuple[str, str]] = []
+        for refiner_pkg, base_pkg in (refines or {}).items():
+            if refiner_pkg not in pkg_to_index or base_pkg not in pkg_to_index:
+                continue
+            if refiner_pkg == base_pkg:
+                continue
+            graph[base_pkg].append(refiner_pkg)
+            in_degree[refiner_pkg] += 1
+            active_constraints += 1
+            refinement_edges.append((refiner_pkg, base_pkg))
+            logger.debug(
+                "%s must load before %s, which refines it",
+                base_pkg,
+                refiner_pkg,
+            )
+
         if active_constraints == 0:
             return features_raw  # No applicable constraints — keep original order.
 
@@ -234,9 +275,20 @@ class FeatureLoadOrderResolver:
             # Not all nodes were processed → cycle exists.
             cycle_pkgs = [pkg for pkg, deg in in_degree.items() if deg > 0]
             cycle_names = [pkg_to_short.get(p, p) for p in cycle_pkgs]
-            raise FeatureError(
+            message = (
                 f"Circular dependency detected among features: {cycle_names}. "
                 f"Review the 'constraints' section in your .uvl file."
             )
+            involved = [
+                f"{refiner} refines {base}"
+                for refiner, base in refinement_edges
+                if refiner in cycle_pkgs and base in cycle_pkgs
+            ]
+            if involved:
+                message += (
+                    " Each refiner loads after the feature it refines, so these "
+                    f"refinements take part too ({', '.join(involved)})."
+                )
+            raise FeatureError(message)
 
         return [features_raw[i] for i in sorted_indices]

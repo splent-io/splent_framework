@@ -153,6 +153,7 @@ class MigrationManager:
         from splent_framework.utils.path_utils import PathUtils
         from splent_framework.utils.pyproject_reader import PyprojectReader
         from splent_framework.utils.uvl_resolver import resolve_product_uvl
+        from splent_framework.managers.feature_manager import FeatureManager
         from splent_framework.managers.feature_order import FeatureLoadOrderResolver
         from splent_framework.managers.feature_loader import (
             FeatureEntryParser,
@@ -186,7 +187,14 @@ class MigrationManager:
 
         parser = FeatureEntryParser()
         resolver = FeatureLoadOrderResolver(parser)
-        ordered = resolver.resolve(features_raw, uvl_file)
+        # The boot's order: UVL constraints plus each refiner after the
+        # feature it refines (a refiner's first migration alters its base's
+        # tables, so the base must migrate first).
+        ordered = resolver.resolve(
+            features_raw,
+            uvl_file,
+            refines=FeatureManager.read_refines(product_dir, features_raw),
+        )
 
         result: dict[str, str] = {}
         for entry in ordered:

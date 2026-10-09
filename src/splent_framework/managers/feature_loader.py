@@ -380,7 +380,7 @@ class FeatureIntegrator:
                     entry.target,
                 )
 
-    def _import_route_extensions(self, import_name: str) -> None:
+    def _import_route_extensions(self, import_name: str) -> list:
         """Import the route modules refiners declared for this BASE feature.
 
         Flask refuses new routes on a blueprint that is already registered,
@@ -388,13 +388,17 @@ class FeatureIntegrator:
         So each refiner's routes module is imported here, right before the
         base registers, and adds its routes to the base blueprint. The module
         should import only the base blueprint at that point.
+
+        Returns the route entries imported, for the checks that follow the
+        registration.
         """
         if not self._registry:
-            return
+            return []
 
         feature_name = import_name.rsplit(".", 1)[-1]
         base_org = import_name.rsplit(".", 1)[0]
-        for entry in self._registry.get_overrides(feature_name, "route"):
+        entries = list(self._registry.get_overrides(feature_name, "route"))
+        for entry in entries:
             refiner_import = (
                 getattr(entry, "refiner_import", "") or f"{base_org}.{entry.refiner}"
             )
@@ -412,13 +416,15 @@ class FeatureIntegrator:
                 feature_name,
                 entry.target,
             )
+        return entries
 
     def _apply_service_overrides(self, import_name: str) -> None:
         """Log service overrides applied by this feature (if it's a refiner).
 
-        The actual override happens naturally: the refiner's init_feature()
-        calls register_service() with the same key, overwriting the base.
-        Load order (UVL) guarantees the refiner runs after the base.
+        The actual override happens in the refiner's init_feature(), which
+        calls refine_service() (checked against the declaration). The load
+        order guarantees the refiner runs after the base, since every refiner
+        gets an edge to the feature it refines.
         """
         if not self._registry:
             return
@@ -524,11 +530,14 @@ class FeatureIntegrator:
         self._app.context_processors.append(fn)
 
     def _register_blueprints(self, module, import_name: str) -> None:
-        self._import_route_extensions(import_name)
+        extensions = self._import_route_extensions(import_name)
         candidates = self._collect_candidate_modules(module, import_name)
         registered = sum(
-            self._register_from_module(mod, import_name) for mod in candidates
+            self._register_from_module(mod, import_name, extensions)
+            for mod in candidates
         )
+        if extensions:
+            self._check_route_extensions(import_name, extensions)
 
         if registered == 0:
             logger.warning("No blueprints registered for %s", import_name)
@@ -545,8 +554,17 @@ class FeatureIntegrator:
             if f"{import_name}.{sub}" in sys.modules
         ]
 
-    def _register_from_module(self, mod: types.ModuleType, import_name: str) -> int:
-        """Register all Blueprint instances found in *mod*. Returns count registered."""
+    def _register_from_module(
+        self, mod: types.ModuleType, import_name: str, extensions=()
+    ) -> int:
+        """Register all Blueprint instances found in *mod*. Returns count registered.
+
+        A blueprint that fails to register is logged, or a FeatureError in
+        strict mode. When refiners added routes to it (``extensions``), the
+        failure comes from what they added, so it is a FeatureError in both
+        modes, because the half registered blueprint would serve the wrong
+        views.
+        """
         registered = 0
         trace = self._app.extensions.setdefault("splent_blueprint_trace", {})
         for attr in dir(mod):
@@ -585,9 +603,71 @@ class FeatureIntegrator:
                 trace[obj.name] = import_name
                 registered += 1
             except Exception as e:
+                refiners = sorted(
+                    {x.refiner for x in extensions if x.target == obj.name}
+                )
+                if refiners:
+                    raise FeatureError(
+                        f"The blueprint {obj.name} of "
+                        f"{import_name.rsplit('.', 1)[-1]} could not be registered "
+                        f"once {' and '.join(refiners)} added routes to it. Flask "
+                        f"says {e!s}. When two views share an endpoint name, "
+                        "give one of the view functions in the route modules "
+                        "another name."
+                    ) from e
                 logger.error("Failed to register blueprint '%s': %s", obj.name, e)
 
         return registered
+
+    def _check_route_extensions(self, import_name: str, extensions) -> None:
+        """A URL a refiner added that the base, or another refiner, serves.
+
+        Flask keeps both rules and always answers with the first, so the
+        other route can never be reached. Compared by rule and by the HTTP
+        methods both accept (HEAD and OPTIONS aside).
+        """
+        from splent_framework.refinement import conflicts
+
+        base = import_name.rsplit(".", 1)[-1]
+        owners = {}
+        for entry in extensions:
+            refiner_import = getattr(entry, "refiner_import", "") or (
+                f"{import_name.rsplit('.', 1)[0]}.{entry.refiner}"
+            )
+            owners[refiner_import] = entry.refiner
+        uvl_names = getattr(self._registry, "uvl_names", None)
+
+        found = []
+        for blueprint in sorted({entry.target for entry in extensions}):
+            seen: dict[str, list[tuple[str, set[str]]]] = {}
+            for rule in self._app.url_map.iter_rules():
+                if not rule.endpoint.startswith(blueprint + "."):
+                    continue
+                view = self._app.view_functions.get(rule.endpoint)
+                owner = _route_owner(view, owners) or base
+                methods = set(rule.methods or ()) - {"HEAD", "OPTIONS"}
+                for other_owner, other_methods in seen.get(rule.rule, []):
+                    shared = _shared_methods(methods, other_methods)
+                    if other_owner == owner or shared is None:
+                        continue
+                    # The base first when it is involved, else load order.
+                    first, second = (
+                        (owner, other_owner) if owner == base else (other_owner, owner)
+                    )
+                    found.append(
+                        conflicts.duplicate_route(
+                            blueprint,
+                            base,
+                            rule.rule,
+                            shared,
+                            first,
+                            second,
+                            uvl_names=uvl_names,
+                        )
+                    )
+                seen.setdefault(rule.rule, []).append((owner, methods))
+        if found:
+            raise FeatureError(conflicts.format_conflicts(found))
 
     def _register_translations(self, module, import_name: str) -> None:
         """Register the feature's translations/ directory with Flask-Babel."""
@@ -653,6 +733,23 @@ class FeatureIntegrator:
                 short,
                 [c.name for c in valid],
             )
+
+
+def _shared_methods(first: set[str], second: set[str]) -> set[str] | None:
+    """HTTP methods two rules both answer, None when they share none. An
+    empty set stands for a rule open to any method."""
+    if first and second:
+        return (first & second) or None
+    return first | second
+
+
+def _route_owner(view, owners: dict[str, str]) -> str | None:
+    """The refiner whose package defines ``view``, if any."""
+    module = getattr(view, "__module__", None) or ""
+    for refiner_import, refiner in owners.items():
+        if module == refiner_import or module.startswith(refiner_import + "."):
+            return refiner
+    return None
 
 
 # ---------------------------------------------------------------------------

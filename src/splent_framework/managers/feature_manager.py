@@ -5,11 +5,13 @@ For the low-level loading pipeline (parsing, path resolution, imports, Flask
 integration) see feature_loader.py.
 """
 
+import importlib
 import json
 import logging
 import os
 import sys
 import tomllib
+from dataclasses import dataclass, field
 
 from splent_framework.utils.path_utils import PathUtils
 from splent_framework.utils.pyproject_reader import PyprojectReader
@@ -56,13 +58,35 @@ CONTRACTS_SNAPSHOT = "splent.contracts.json"
 CONTRACTS_FORMAT = 1
 
 
+@dataclass
+class _Contracts:
+    """The refinement metadata of a product's features, read once per boot."""
+
+    # package name -> (extensible raw, refinement raw)
+    by_name: dict[str, tuple[object, object]] = field(default_factory=dict)
+    # features found in no source
+    missing: list[str] = field(default_factory=list)
+
+    def refines(self) -> dict[str, str]:
+        """{refiner: base} for the load order. Malformed tables are skipped
+        here; the registry setup reports them."""
+        pairs = {}
+        for name, (_, refinement) in self.by_name.items():
+            if isinstance(refinement, dict):
+                base = refinement.get("refines")
+                if isinstance(base, str) and base:
+                    pairs[name] = base
+        return pairs
+
+
 class FeatureManager:
     """
     Load and register all features declared in the active product's pyproject.toml.
 
     Load order is determined by the UVL constraints file: if the UVL declares
-    'A => B' (A requires B), B is guaranteed to load before A.  When no UVL
-    is available the order from pyproject.toml is preserved.
+    'A => B' (A requires B), B is guaranteed to load before A.  A refiner
+    always loads after the feature it refines, UVL or not.  Otherwise the
+    order from pyproject.toml is preserved.
 
     Usage::
 
@@ -113,30 +137,64 @@ class FeatureManager:
             return
 
         uvl_path = self._resolve_uvl_path(product_dir)
-        ordered = self._order_resolver.resolve(features_raw, uvl_path)
+
+        # ── Refinement metadata, read once: it orders and it validates ──
+        contracts = self._read_contracts(product_dir, features_raw)
+        ordered = self._order_resolver.resolve(
+            features_raw, uvl_path, refines=contracts.refines()
+        )
 
         # ── Refinement: collect, validate, populate registry ────────────
-        self._setup_refinement_registry(product_dir, ordered)
-
-        # ── Load features ─────────────────────────────────────────────
-        features_dir = os.path.join(product_dir, "features")
-        registry = get_registry()
-        loader = FeatureLoader(
-            features_dir,
-            FeatureIntegrator(self._app, strict=self._strict, registry=registry),
-            resolver=FeatureLinkResolver.for_app(self._app),
+        self._setup_refinement_registry(
+            product_dir, ordered, contracts=contracts, uvl_path=uvl_path
         )
-        loaded: list[tuple[str, FeatureRef]] = []
-        for entry in ordered:
-            ref = self._parser.parse(entry)
-            loader.load(ref)
-            loaded.append((entry, ref))
 
-        # ── Post-load: apply template overrides ───────────────────────
-        self._apply_template_overrides(registry)
+        # From here until every feature has loaded, hook replacements wait:
+        # the conflict check imports some features ahead of their turn, and
+        # a replacement must find its base's callbacks already in the slot.
+        registry = get_registry()
+        registry.begin_loading()
+        try:
+            # ── Conflicts between refiners, before any mixin is applied ──
+            self._check_refinement_conflicts(product_dir, ordered)
+
+            # ── Load features ─────────────────────────────────────────
+            features_dir = os.path.join(product_dir, "features")
+            loader = FeatureLoader(
+                features_dir,
+                FeatureIntegrator(self._app, strict=self._strict, registry=registry),
+                resolver=FeatureLinkResolver.for_app(self._app),
+            )
+            loaded: list[tuple[str, FeatureRef]] = []
+            for entry in ordered:
+                ref = self._parser.parse(entry)
+                loader.load(ref)
+                loaded.append((entry, ref))
+
+            # ── Post-load: apply template overrides ───────────────────
+            self._apply_template_overrides(registry)
+        finally:
+            registry.end_loading()
+
+        # ── Post-load: hook replacements that waited for the load ─────
+        self._finish_hook_overrides(registry)
 
         # ── Lifecycle: only now has the product booted ────────────────
         self._mark_active(product_dir, splent_app, loaded)
+
+    @classmethod
+    def read_refines(cls, product_dir: str, entries: list[str]) -> dict[str, str]:
+        """{refiner: base} for the given feature entries of a product.
+
+        Read from the metadata the boot reads (each feature's pyproject.toml
+        through the product link, then the product's splent.contracts.json),
+        so a caller that orders features without booting (db:seed,
+        product:up, feature:order) can pass it to
+        ``FeatureLoadOrderResolver.resolve(..., refines=...)`` and get the
+        boot's order. A feature without metadata refines nothing here.
+        """
+        manager = cls(None, strict=False)
+        return manager._read_contracts(product_dir, entries).refines()
 
     def get_features(self) -> list[str]:
         """Return the raw feature entries from the active product's pyproject.toml."""
@@ -149,44 +207,78 @@ class FeatureManager:
     # ------------------------------------------------------------------
 
     def _apply_template_overrides(self, registry) -> None:
-        """Make refiner templates win over the base feature's same-path templates.
+        """Serve each declared template override from its refiner.
 
-        Flask's DispatchingJinjaLoader searches blueprints in REGISTRATION order
-        (first registered wins), and a refiner loads AFTER its base — so the base
-        template would win. We prepend each refiner's template folder to the
-        app's Jinja loader so its override is resolved first.
+        Only the declared paths are served, each from the templates/ folder
+        of the refiner's package (found through the package, not through a
+        blueprint name). They are looked up after the product's own templates
+        (the application first, as Flask does) and before every feature
+        blueprint, so a refiner's file wins over its base's. Anything else a
+        refiner ships is left to Flask's usual blueprint order: it cannot
+        cover a template its base ships (that is the undeclared-template
+        conflict, which stops the start), but like any feature's file it can
+        cover one of the same path from a feature registered after it.
+
+        A declared file the refiner does not ship, or one path declared by
+        two refiners, is a FeatureError (the boot check reports both earlier
+        when it has the facts; this is the last line).
         """
-        from jinja2 import ChoiceLoader, FileSystemLoader
+        from jinja2 import ChoiceLoader
 
-        template_overrides = [
-            e for e in registry.all_entries() if e.category == "template"
-        ]
-        if not template_overrides:
+        from splent_framework.refinement import conflicts
+        from splent_framework.refinement.templates import (
+            DeclaredTemplateLoader,
+            package_import,
+            template_file,
+            template_key,
+        )
+
+        entries = [e for e in registry.all_entries() if e.category == "template"]
+        if not entries:
             return
 
-        app = self._app
-        folders: list[str] = []
-        seen: set[str] = set()
-        for entry in template_overrides:
-            short = entry.refiner.replace("splent_feature_", "")
-            bp = app.blueprints.get(short)
-            if bp is None or not bp.template_folder:
+        files: dict[str, str] = {}
+        claimed: dict[str, RefinementEntry] = {}
+        problems = []
+        for entry in entries:
+            key = template_key(entry.target)
+            first = claimed.setdefault(key, entry)
+            if first.refiner != entry.refiner:
+                problems.append(
+                    conflicts.duplicate_override(
+                        conflicts.TEMPLATES,
+                        entry.target,
+                        first.refiner,
+                        entry.refiner,
+                        first.base,
+                        entry.base,
+                        uvl_names=getattr(registry, "uvl_names", None),
+                    )
+                )
                 continue
-            folder = os.path.join(bp.root_path, bp.template_folder)
-            if folder not in seen and os.path.isdir(folder):
-                seen.add(folder)
-                folders.append(folder)
+            refiner_import = package_import(
+                entry.refiner, getattr(entry, "refiner_import", "")
+            )
+            path = template_file(refiner_import, entry.target)
+            if path is None:
+                problems.append(
+                    conflicts.missing_template(entry.refiner, entry.base, entry.target)
+                )
+                continue
+            files[key] = path
             logger.info(
                 "Template override: %s (from %s, by %s)",
                 entry.target,
                 entry.base,
                 entry.refiner,
             )
+        if problems:
+            raise FeatureError(conflicts.format_conflicts(problems))
 
-        if folders:
-            app.jinja_env.loader = ChoiceLoader(
-                [FileSystemLoader(folders), app.jinja_env.loader]
-            )
+        app = self._app
+        loaders = [app.jinja_loader] if app.jinja_loader is not None else []
+        loaders += [DeclaredTemplateLoader(files), app.jinja_env.loader]
+        app.jinja_env.loader = ChoiceLoader(loaders)
 
     def _mark_active(
         self, product_dir: str, splent_app: str, loaded: list[tuple[str, FeatureRef]]
@@ -251,7 +343,33 @@ class FeatureManager:
             return True
         return any(os.path.isdir(os.path.join(p, "migrations")) for p in paths)
 
-    def _setup_refinement_registry(self, product_dir: str, ordered: list[str]) -> None:
+    def _read_contracts(self, product_dir: str, entries: list[str]) -> "_Contracts":
+        """Each feature's ``(extensible_raw, refinement_raw)``, read once.
+
+        Each feature is read from its own pyproject.toml through the product
+        link (see :meth:`_read_feature_pyproject`), or else from the product
+        snapshot ``splent.contracts.json`` (see :data:`CONTRACTS_SNAPSHOT`).
+        """
+        features_dir = os.path.join(product_dir, "features")
+        snapshot = self._read_contracts_snapshot(product_dir)
+        contracts = _Contracts()
+        for entry in entries:
+            ref = self._parser.parse(entry)
+            found = self._read_feature_contract(features_dir, ref, snapshot)
+            if found is None:
+                contracts.missing.append(ref.name)
+            else:
+                contracts.by_name[ref.name] = found
+        return contracts
+
+    def _setup_refinement_registry(
+        self,
+        product_dir: str,
+        ordered: list[str],
+        *,
+        contracts: "_Contracts | None" = None,
+        uvl_path: str | None = None,
+    ) -> None:
         """Read extensible/refinement declarations, validate them, and populate
         the global RefinementRegistry.
 
@@ -259,19 +377,24 @@ class FeatureManager:
         (see :meth:`_read_feature_pyproject`), then the product snapshot
         ``splent.contracts.json`` (see :data:`CONTRACTS_SNAPSHOT`). Features
         found in neither are reported in one warning, or a FeatureError in
-        strict mode.
+        strict mode. ``contracts`` is what :meth:`_read_contracts` already
+        read, when the caller has it.
+
+        Besides the declarations, the registry learns every feature of the
+        product and its import name, the UVL name of each feature (for the
+        conflict messages) and, last, that it is ready. From then on
+        refine_model, refine_service and replace_template_hook check their
+        callers against it.
         """
         clear_registry()
         registry = get_registry()
-
-        features_dir = os.path.join(product_dir, "features")
-        snapshot = self._read_contracts_snapshot(product_dir)
+        if contracts is None:
+            contracts = self._read_contracts(product_dir, ordered)
 
         extensibles = {}  # feature_name -> ExtensibleContract
         refinements = {}  # feature_name -> RefinementConfig
         known_features = set()
         refs: dict[str, FeatureRef] = {}  # feature_name -> FeatureRef
-        missing: list[str] = []
         errors: list[str] = []
 
         for entry in ordered:
@@ -279,9 +402,8 @@ class FeatureManager:
             known_features.add(ref.name)
             refs[ref.name] = ref
 
-            contract = self._read_feature_contract(features_dir, ref, snapshot)
+            contract = contracts.by_name.get(ref.name)
             if contract is None:
-                missing.append(ref.name)
                 continue
             ext_raw, ref_raw = contract
 
@@ -298,11 +420,17 @@ class FeatureManager:
             if ref_config:
                 refinements[ref.name] = ref_config
 
+        missing = [name for name in contracts.missing if name in known_features]
         if missing:
             self._report_missing_contracts(missing)
 
-        # Validate
-        errors.extend(validate_refinements(refinements, extensibles, known_features))
+        # Validate the contracts. Conflicts between refiners are checked
+        # with every rule at once by _check_refinement_conflicts.
+        errors.extend(
+            validate_refinements(
+                refinements, extensibles, known_features, conflicts=False
+            )
+        )
         if errors:
             msg = "Refinement validation failed:\n" + "\n".join(
                 f"  - {e}" for e in errors
@@ -315,7 +443,14 @@ class FeatureManager:
                 "refiner": refiner_name,
                 "base": config.refines,
                 "refiner_import": refs[refiner_name].import_name(),
+                "base_import": refs[config.refines].import_name(),
             }
+            registry.register_refiner(
+                refiner_name,
+                config.refines,
+                refiner_import=common["refiner_import"],
+                base_import=common["base_import"],
+            )
             for svc in config.overrides_services:
                 registry.register(
                     RefinementEntry(
@@ -366,6 +501,83 @@ class FeatureManager:
                         action="add",
                     )
                 )
+
+        registry.set_features({name: ref.import_name() for name, ref in refs.items()})
+        registry.set_uvl_names(self._uvl_names(uvl_path))
+        registry.mark_ready()
+
+    def _check_refinement_conflicts(self, product_dir: str, ordered: list[str]) -> None:
+        """Run the conflict rules on facts taken from the selected features.
+
+        Called after the registry is populated and before any feature loads,
+        so before any mixin is applied. Every declared feature's src goes on
+        sys.path first (NamespaceManager did it already when the app factory
+        runs; doing it again is harmless), so the mixin and model classes are
+        imported from the product's own copies. Any conflict is a
+        FeatureError listing all of them, in strict and lenient mode alike.
+
+        Importing ``<refiner>.models`` and ``<base>.models`` runs those
+        packages' ``__init__`` here, so a refiner's ``__init__`` runs before
+        its base has loaded. The registry is loading meanwhile, so a hook
+        replacement made then waits for every feature (see
+        :mod:`splent_framework.hooks.template_hooks`). An import that fails
+        is warned about and its facts are left out; the loader reports the
+        error when the feature's turn comes.
+        """
+        from splent_framework.managers.namespace_manager import NamespaceManager
+        from splent_framework.refinement.conflicts import (
+            find_conflicts,
+            format_conflicts,
+        )
+        from splent_framework.refinement.facts import collect_runtime_facts
+
+        registry = get_registry()
+        if not registry.refiner_records():
+            return
+
+        refs = [self._parser.parse(entry) for entry in ordered]
+        NamespaceManager._add_declared_features(
+            os.path.join(product_dir, "features"),
+            refs,
+            FeatureLinkResolver.for_app(self._app),
+        )
+        importlib.invalidate_caches()
+
+        refiners, bases = collect_runtime_facts(registry)
+        found = find_conflicts(refiners, bases, uvl_names=registry.uvl_names)
+        if found:
+            raise FeatureError(format_conflicts(found))
+
+    def _finish_hook_overrides(self, registry) -> None:
+        """Apply the hook replacements asked for before the boot or while the
+        features loaded, then warn about declared hook overrides that nobody
+        applied."""
+        from splent_framework.hooks import template_hooks
+
+        template_hooks.resolve_pending_replacements()
+        for entry in template_hooks.unreplaced_hook_overrides(registry):
+            logger.warning(
+                "%s declares an override of the hook %s of %s, but never calls "
+                "replace_template_hook for it, so the callbacks of %s stay in "
+                "the slot. Call replace_template_hook in its hooks.py, or remove "
+                "the declaration.",
+                entry.refiner,
+                entry.target,
+                entry.base,
+                entry.base,
+            )
+
+    def _uvl_names(self, uvl_path: str | None) -> dict[str, str]:
+        """{package name: UVL feature name}, read from the product's UVL."""
+        if not uvl_path or not os.path.isfile(uvl_path):
+            return {}
+        try:
+            with open(uvl_path, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError:
+            return {}
+        package_map = FeatureLoadOrderResolver._parse_package_map(text)
+        return {package: short for short, package in package_map.items()}
 
     def _read_feature_contract(
         self, features_dir: str, ref: FeatureRef, snapshot: dict

@@ -264,6 +264,17 @@ def build_revision_filter(feature_name: str, metadata=None):
     return process_revision_directives
 
 
+def configure_migration_logging(config_file_name: str | None) -> None:
+    """Apply alembic.ini's logging without silencing the loggers that exist.
+
+    fileConfig disables every existing logger by default. One of them is
+    flask_migrate's, which is where a migration's RuntimeError is reported,
+    so splent db:upgrade could only say that the migration failed.
+    """
+    if config_file_name is not None:
+        fileConfig(config_file_name, disable_existing_loggers=False)
+
+
 def run_feature_migrations(
     feature_name: str, feature_tables: set[str] | None = None
 ) -> None:
@@ -282,8 +293,7 @@ def run_feature_migrations(
     """
     cfg = context.config
 
-    if cfg.config_file_name is not None:
-        fileConfig(cfg.config_file_name)
+    configure_migration_logging(cfg.config_file_name)
 
     target_metadata = db.metadata
     version_table = alembic_version_table(feature_name)

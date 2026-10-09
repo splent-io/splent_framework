@@ -142,7 +142,11 @@ def test_reapplying_a_mixin_is_idempotent(db, Notes, caplog):
     assert [c.name for c in Notes.__table__.c].count("color") == 1
 
 
-def test_another_refiner_cannot_take_over_a_relationship(db, Notes, caplog):
+def test_another_refiner_cannot_take_over_a_relationship(db, Notes):
+    """It used to be skipped with a warning and refine_model returned False;
+    a collision between refiners now stops the start."""
+    from splent_framework.managers.feature_loader import FeatureError
+
     class First:
         __module__ = REFINER_MODULE
         tag = relationship("Tag", primaryjoin="false()", viewonly=True)
@@ -152,9 +156,11 @@ def test_another_refiner_cannot_take_over_a_relationship(db, Notes, caplog):
         tag = relationship("Tag", primaryjoin="false()", viewonly=True)
 
     assert refine_model("Notes", First) is True
-    with caplog.at_level(logging.WARNING, logger=model_extender.__name__):
-        assert refine_model("Notes", Second) is False
-    assert "already maps" in caplog.text
+    with pytest.raises(FeatureError, match="both add tag to the model Notes"):
+        refine_model("Notes", Second)
+    assert Notes.__mapper__.get_property("tag").info["splent_refiner"] == (
+        "splent_feature_notes_tags"
+    )
 
 
 def test_missing_model_returns_false(db, Notes):

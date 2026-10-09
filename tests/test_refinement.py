@@ -229,8 +229,14 @@ class TestValidator:
             extensibles={"auth": self._ext(services=["AuthService"])},
             known_features={"auth", "auth_2fa", "auth_sso"},
         )
-        assert len(errors) == 1
-        assert "already overridden" in errors[0]
+        # The rule lives in refinement/conflicts.py now (duplicate-override),
+        # shared with the boot check and the CLI.
+        assert errors == [
+            "auth_2fa and auth_sso both override the service AuthService of "
+            "auth. Only one refiner may override it. Keep the override in one "
+            "of them, or declare them incompatible in the UVL with "
+            "!(auth_2fa & auth_sso)."
+        ]
 
     def test_valid_template_override(self):
         from splent_framework.refinement.parser import RefinementOverride

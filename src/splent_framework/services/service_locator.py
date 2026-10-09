@@ -2,8 +2,8 @@
 Service locator for SPLENT features.
 
 Provides a registry on `app.splent_services` where features register their
-services by name. Refinement features can override services by writing to
-the same key.
+services by name. A refinement feature overrides a service of the feature it
+refines with ``refine_service``, after declaring it in its pyproject.toml.
 
 Usage in a base feature::
 
@@ -12,12 +12,17 @@ Usage in a base feature::
     def init_feature(app):
         register_service(app, "AuthenticationService", AuthenticationService)
 
-Usage in a refinement feature::
+Usage in a refinement feature (with ``{ target = "AuthenticationService" }``
+in ``[tool.splent.refinement.overrides] services``)::
 
-    from splent_framework.services.service_locator import register_service
+    from splent_framework.refinement import refine_service
 
     def init_feature(app):
-        register_service(app, "AuthenticationService", AuthenticationService2FA)
+        refine_service(app, "AuthenticationService", AuthenticationService2FA)
+
+``refine_service`` checks the declaration and that no other feature refined
+the service. Writing the same key with ``register_service`` bypasses both
+checks; the last registration simply wins.
 
 Usage from routes (consumers)::
 

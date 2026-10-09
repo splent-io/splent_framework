@@ -506,3 +506,76 @@ class TestMalformedProductPyproject:
         (tmp_path / "test_app").mkdir()
 
         assert MigrationManager.get_all_feature_migration_dirs() == {}
+
+
+class TestRefinersMigrateAfterTheirBase:
+    """A refiner's first migration alters its base's table, so the base must
+    migrate first. Regression for the refine study (e8): the boot ordered by
+    ``refines`` while the migrations still followed the listed order."""
+
+    REFINER = "splent_feature_auth_extra"
+
+    def _add_refiner(self, workspace):
+        _add_cached_feature(workspace, self.REFINER)
+        root = (
+            workspace
+            / ".splent_cache"
+            / "features"
+            / "splent_io"
+            / f"{self.REFINER}@v1.0.0"
+        )
+        (root / "pyproject.toml").write_text(
+            f'[project]\nname = "{self.REFINER}"\nversion = "1.0.0"\n\n'
+            "[tool.splent.refinement]\n"
+            'refines = "splent_feature_auth"\n'
+        )
+
+    def _write_without_uvl(self, workspace, features):
+        def toml_list(items):
+            return "[" + ", ".join(f'"{i}"' for i in items) + "]"
+
+        (workspace / "test_app" / "pyproject.toml").write_text(
+            '[project]\nname = "test_app"\nversion = "1.0.0"\n'
+            f"[tool.splent]\nfeatures = {toml_list(features)}\n"
+        )
+
+    def _boot_order(self, workspace, features):
+        from splent_framework.managers.feature_loader import FeatureEntryParser
+        from splent_framework.managers.feature_manager import FeatureManager
+        from splent_framework.managers.feature_order import FeatureLoadOrderResolver
+        from splent_framework.utils.uvl_resolver import resolve_product_uvl
+
+        product_dir = str(workspace / "test_app")
+        uvl = resolve_product_uvl(product_dir, str(workspace))
+        ordered = FeatureLoadOrderResolver(FeatureEntryParser()).resolve(
+            features, uvl, refines=FeatureManager.read_refines(product_dir, features)
+        )
+        return [e.split("@")[0].split("/")[-1] for e in ordered]
+
+    FEATURES = [
+        "splent-io/splent_feature_auth_extra@v1.0.0",
+        "splent-io/splent_feature_auth@v1.0.0",
+        "splent-io/splent_feature_profile@v1.0.0",
+    ]
+
+    def test_without_a_uvl(self, feature_workspace, monkeypatch):
+        from splent_framework.managers.migration_manager import MigrationManager
+
+        monkeypatch.delenv("SPLENT_ENV", raising=False)
+        self._add_refiner(feature_workspace)
+        self._write_without_uvl(feature_workspace, self.FEATURES)
+
+        dirs = list(MigrationManager.get_all_feature_migration_dirs())
+        assert dirs.index("splent_feature_auth") < dirs.index(self.REFINER)
+        assert dirs == self._boot_order(feature_workspace, self.FEATURES)
+
+    def test_with_a_uvl_that_does_not_relate_them(self, feature_workspace, monkeypatch):
+        from splent_framework.managers.migration_manager import MigrationManager
+
+        monkeypatch.delenv("SPLENT_ENV", raising=False)
+        self._add_refiner(feature_workspace)
+        _write_product(feature_workspace, self.FEATURES)
+
+        dirs = list(MigrationManager.get_all_feature_migration_dirs())
+        assert dirs.index("splent_feature_auth") < dirs.index(self.REFINER)
+        assert dirs == self._boot_order(feature_workspace, self.FEATURES)
