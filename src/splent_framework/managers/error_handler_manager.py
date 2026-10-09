@@ -53,6 +53,25 @@ def _wants_json() -> bool:
     return accept["application/json"] > accept["text/html"]
 
 
+#: The ``code`` of the JSON answer when an error page cannot be drawn.
+_PLAIN_CODES = {
+    400: "bad_request",
+    401: "unauthorized",
+    403: "forbidden",
+    404: "not_found",
+    413: "body_too_large",
+    500: "internal_error",
+}
+
+
+def _plain_message(code: int) -> str:
+    """The standard phrase for ``code``, in English: no catalog is safe to
+    read when drawing the page itself has just failed."""
+    from werkzeug.http import HTTP_STATUS_CODES
+
+    return HTTP_STATUS_CODES.get(code, "Error")
+
+
 def _size_text(size: int) -> str:
     """16 MB, 512 KB or 100 bytes, whichever reads exactly."""
     if size % (1024 * 1024) == 0:
@@ -76,30 +95,49 @@ class ErrorHandlerManager:
             return getattr(self.custom_handlers, name)
         return fallback
 
+    def _answer(self, name: str, fallback: Callable, e, code: int):
+        """The page for ``code``, or a plain answer if drawing it fails.
+
+        An error page runs the context processors like any page, so during a
+        database outage the 500 page itself raised (the signed-in user is
+        loaded from the dead database) and gunicorn answered an empty 500.
+        """
+        handler = self._get_handler(name, fallback)
+        try:
+            return handler(self.app, e)
+        except Exception:
+            self.app.logger.exception("The %s page could not be drawn", code)
+            if _wants_json():
+                body = {"error": _plain_message(code), "code": _PLAIN_CODES[code]}
+                return jsonify(body), code
+            if isinstance(e, HTTPException):
+                return e.get_response()
+            return InternalServerError().get_response()
+
     def register_error_handlers(self) -> None:
         @self.app.errorhandler(500)
         def internal_error(e):
-            return self._get_handler("handle_500", self._default_500)(self.app, e)
+            return self._answer("handle_500", self._default_500, e, 500)
 
         @self.app.errorhandler(404)
         def not_found_error(e):
-            return self._get_handler("handle_404", self._default_404)(self.app, e)
+            return self._answer("handle_404", self._default_404, e, 404)
 
         @self.app.errorhandler(403)
         def forbidden_error(e):
-            return self._get_handler("handle_403", self._default_403)(self.app, e)
+            return self._answer("handle_403", self._default_403, e, 403)
 
         @self.app.errorhandler(401)
         def unauthorized_error(e):
-            return self._get_handler("handle_401", self._default_401)(self.app, e)
+            return self._answer("handle_401", self._default_401, e, 401)
 
         @self.app.errorhandler(400)
         def bad_request_error(e):
-            return self._get_handler("handle_400", self._default_400)(self.app, e)
+            return self._answer("handle_400", self._default_400, e, 400)
 
         @self.app.errorhandler(413)
         def too_large_error(e):
-            return self._get_handler("handle_413", self._default_413)(self.app, e)
+            return self._answer("handle_413", self._default_413, e, 413)
 
     # The fallbacks render the product's error templates; the framework
     # ships none. Without the template the original status is answered
