@@ -62,9 +62,12 @@ def get_assets(kind: str) -> list:
         # CSS/JS after a feature changes it. Appending ?v=<mtime> makes the URL
         # change with the file, so an edited stylesheet is refetched on the
         # next load instead of a stale one lingering.
+        # The app factory's StaticCacheManager already adds it from url_for;
+        # this covers an app built without it.
         version = _asset_version(a["endpoint"], a["params"])
-        if version is not None:
-            href = f"{href}?v={version}"
+        if version is not None and not _has_version(href):
+            separator = "&" if "?" in href else "?"
+            href = f"{href}{separator}v={version}"
         if href not in seen:
             seen.add(href)
             out.append(href)
@@ -75,19 +78,15 @@ def _asset_version(endpoint, params):
     """Modification time of the asset file behind a route, or None. Resolved
     through the blueprint that owns the route, the same way the asset route
     itself finds the file."""
-    import os
+    from splent_framework.managers.static_cache_manager import asset_version
 
-    try:
-        from flask import current_app
+    return asset_version(endpoint, params)
 
-        bp = current_app.blueprints.get(endpoint.split(".")[0])
-        resolver = getattr(bp, "_resolve_asset_path", None)
-        if resolver is None:
-            return None
-        path, _base = resolver(params.get("subfolder"), params.get("filename"))
-        return int(os.path.getmtime(path)) if path else None
-    except Exception:
-        return None
+
+def _has_version(href: str) -> bool:
+    from urllib.parse import parse_qs, urlsplit
+
+    return "v" in parse_qs(urlsplit(href).query)
 
 
 def clear_assets() -> None:

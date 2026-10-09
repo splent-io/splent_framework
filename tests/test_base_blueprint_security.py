@@ -160,3 +160,60 @@ class TestNonExistentFiles:
     def test_missing_css_returns_404(self, client):
         resp = client.get("/test_feature/css/missing.css")
         assert resp.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Build-only files stay private
+# ---------------------------------------------------------------------------
+
+
+class TestBuildFilesAreNotServed:
+    """What a feature keeps next to its assets only to build them.
+
+    The rehearsal of the marketplace fetched /auth/dist/auth.bundle.js.map
+    and /settings/js/webpack.config.js as an anonymous visitor. A source map
+    hands out the unminified source and the paths of the machine that built
+    it; a bundler config says how the feature is put together. Neither is
+    for the browser, so the route answers as if they were not there.
+    """
+
+    BUILD_FILES = {
+        "dist/bundle.js.map": "{}",
+        "css/style.css.map": "{}",
+        "js/webpack.config.js": "module.exports = {};",
+        "js/webpack.config.cjs": "module.exports = {};",
+        "js/rollup.config.mjs": "export default {};",
+        "js/vite.config.ts": "export default {};",
+        "js/package.json": "{}",
+        "js/package-lock.json": "{}",
+        "js/tsconfig.json": "{}",
+        "js/.eslintrc": "{}",
+        "vendor/lib/.env": "SECRET=1",
+        "vendor/node_modules/x/index.js": "// dependency",
+    }
+
+    @pytest.fixture
+    def build_client(self, feature_dir, app):
+        for relative, content in self.BUILD_FILES.items():
+            path = feature_dir / "assets" / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+        return app.test_client()
+
+    @pytest.mark.parametrize("relative", sorted(BUILD_FILES))
+    def test_a_build_file_is_not_served(self, build_client, relative):
+        resp = build_client.get(f"/test_feature/{relative}")
+        assert resp.status_code == 404
+
+    def test_the_bundle_next_to_its_map_is_still_served(self, build_client):
+        assert build_client.get("/test_feature/dist/bundle.js").status_code == 200
+
+    def test_a_file_whose_name_only_mentions_a_build_tool_is_served(
+        self, feature_dir, client
+    ):
+        (feature_dir / "assets" / "js" / "webpack-runtime-helpers.js").write_text("1")
+        (feature_dir / "assets" / "css" / "sitemap.css").write_text("a{}")
+        assert (
+            client.get("/test_feature/js/webpack-runtime-helpers.js").status_code == 200
+        )
+        assert client.get("/test_feature/css/sitemap.css").status_code == 200

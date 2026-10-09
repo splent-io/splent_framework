@@ -1,11 +1,65 @@
 import os
 import types
 from collections.abc import Callable
-from flask import render_template
+from flask import current_app, jsonify, render_template, render_template_string, request
 from jinja2 import TemplateNotFound
 from werkzeug.exceptions import HTTPException, InternalServerError
 
 from splent_framework.managers.config_manager import import_product_module
+
+# The 403 the framework draws itself when neither the product nor a feature
+# ships one: the product's own shell, so the account keeps its sidebar and
+# everything it can still do, with the copy the admin panel's 403 uses.
+FORBIDDEN_PAGE = """{% extends "base_template.html" %}
+{% block title %}{{ title }}{% if site_name %} · {{ site_name }}{% endif %}{% endblock %}
+{% block head %}{{ super() }}<meta name="robots" content="noindex, nofollow">{% endblock %}
+{% block content %}
+<div class="splent-error text-center py-4">
+    <p class="display-4 fw-bold mb-2" aria-hidden="true">403</p>
+    <h1 class="h3 mb-3">{{ title }}</h1>
+    <p class="text-muted mb-4">{{ text }}</p>
+    <a href="/" class="btn btn-primary">{{ back }}</a>
+</div>
+{% endblock %}
+"""
+
+
+def _translate(text: str) -> str:
+    """``text`` in the language in force, or as written without Babel."""
+    if "babel" not in current_app.extensions:
+        return text
+    from flask_babel import gettext
+
+    return gettext(text)
+
+
+def _anonymous_visitor() -> bool:
+    """True only when Flask-Login is set up and nobody is signed in."""
+    if not hasattr(current_app, "login_manager"):
+        return False
+    try:
+        from flask_login import current_user
+
+        return not current_user.is_authenticated
+    except Exception:
+        return False
+
+
+def _wants_json() -> bool:
+    """Whether the client sent JSON or prefers it to HTML (an API client)."""
+    if request.is_json:
+        return True
+    accept = request.accept_mimetypes
+    return accept["application/json"] > accept["text/html"]
+
+
+def _size_text(size: int) -> str:
+    """16 MB, 512 KB or 100 bytes, whichever reads exactly."""
+    if size % (1024 * 1024) == 0:
+        return f"{size // (1024 * 1024)} MB"
+    if size % 1024 == 0:
+        return f"{size // 1024} KB"
+    return f"{size} bytes"
 
 
 class ErrorHandlerManager:
@@ -31,6 +85,10 @@ class ErrorHandlerManager:
         def not_found_error(e):
             return self._get_handler("handle_404", self._default_404)(self.app, e)
 
+        @self.app.errorhandler(403)
+        def forbidden_error(e):
+            return self._get_handler("handle_403", self._default_403)(self.app, e)
+
         @self.app.errorhandler(401)
         def unauthorized_error(e):
             return self._get_handler("handle_401", self._default_401)(self.app, e)
@@ -38,6 +96,10 @@ class ErrorHandlerManager:
         @self.app.errorhandler(400)
         def bad_request_error(e):
             return self._get_handler("handle_400", self._default_400)(self.app, e)
+
+        @self.app.errorhandler(413)
+        def too_large_error(e):
+            return self._get_handler("handle_413", self._default_413)(self.app, e)
 
     # The fallbacks render the product's error templates; the framework
     # ships none. Without the template the original status is answered
@@ -63,9 +125,71 @@ class ErrorHandlerManager:
         return ErrorHandlerManager._render_or_plain("404.html", e, 404)
 
     @staticmethod
+    def _default_403(app, e):
+        """The page for a screen the account's role cannot open.
+
+        ``role_required`` answers 403 from every feature, so this is where
+        it gets a page, and no feature has to write a handler of its own.
+        In order: the product's ``403.html``, an ``errors/403.html`` that a
+        feature (a theme, a skin) ships, then the framework's page inside
+        the product's ``base_template.html``. Without a shell, or if the
+        page cannot be drawn, the plain 403 rather than a server error.
+        """
+        app.logger.warning("Forbidden: %s", str(e))
+        try:
+            return render_template(["403.html", "errors/403.html"]), 403
+        except TemplateNotFound:
+            pass
+        except Exception:
+            app.logger.exception("The 403 page could not be rendered")
+            return e.get_response()
+        try:
+            return (
+                render_template_string(
+                    FORBIDDEN_PAGE,
+                    title=_translate("Access denied"),
+                    text=_translate(
+                        "Sign in with an account that can open this screen."
+                        if _anonymous_visitor()
+                        else "Your account cannot open this screen."
+                    ),
+                    back=_translate("Back to the site"),
+                    site_name=app.config.get("SITE_NAME")
+                    or os.getenv("SPLENT_APP", ""),
+                ),
+                403,
+            )
+        except TemplateNotFound:
+            return e.get_response()
+        except Exception:
+            app.logger.exception("The 403 page could not be rendered")
+            return e.get_response()
+
+    @staticmethod
     def _default_401(app, e):
         app.logger.warning("Unauthorized Access: %s", str(e))
         return ErrorHandlerManager._render_or_plain("401.html", e, 401)
+
+    @staticmethod
+    def _default_413(app, e):
+        """A body over MAX_CONTENT_LENGTH, never a 500.
+
+        A client that sent JSON or asks for it (the splent CLI, any API
+        client) gets JSON in the shape the SPLENT APIs answer refusals with.
+        A browser gets the product's ``413.html`` when it ships one,
+        otherwise the plain 413.
+        """
+        limit = app.config.get("MAX_CONTENT_LENGTH")
+        app.logger.warning("Request body too large (limit %s bytes): %s", limit, str(e))
+        if _wants_json():
+            if limit:
+                message = _translate(
+                    "The request body is larger than the {limit} limit."
+                ).format(limit=_size_text(limit))
+            else:
+                message = _translate("The request body is too large.")
+            return jsonify({"error": message, "code": "body_too_large"}), 413
+        return ErrorHandlerManager._render_or_plain("413.html", e, 413)
 
     @staticmethod
     def _default_400(app, e):

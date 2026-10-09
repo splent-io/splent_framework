@@ -27,6 +27,84 @@ def _build_db_uri(db_name_env: str, db_name_default: str) -> str:
     )
 
 
+# MariaDB closes a connection that has been idle for wait_timeout seconds
+# (28800, eight hours, by default) and forgets every connection when it
+# restarts. A pooled connection does not know that until it is used, so each
+# gunicorn worker answered its first request after a database restart, or
+# after a quiet night, with a 500. pool_pre_ping tests a connection when it
+# leaves the pool and replaces it if it is dead. pool_recycle retires a
+# connection well before the server would drop it, so the ping rarely has
+# anything to replace.
+DEFAULT_ENGINE_OPTIONS = {"pool_pre_ping": True, "pool_recycle": 3600}
+
+# The largest request body the app reads. Werkzeug answers 413 to anything
+# bigger before a view sees it, so a stranger cannot make a worker hold an
+# arbitrary upload in memory. Raise it in the product (or with the
+# MAX_CONTENT_LENGTH variable) when a feature takes larger files.
+DEFAULT_MAX_CONTENT_LENGTH = 16 * 1024 * 1024
+
+_TRUE = {"1", "true", "yes", "on"}
+_FALSE = {"0", "false", "no", "off"}
+_SIZE_UNITS = {"": 1, "B": 1, "K": 1024, "KB": 1024, "M": 1024**2, "MB": 1024**2}
+_SIZE_UNITS.update({"G": 1024**3, "GB": 1024**3})
+
+
+def env_flag(name: str, default: bool | None = None) -> bool | None:
+    """A yes or no variable, or ``default`` when it is unset, blank or unclear."""
+    raw = (os.getenv(name) or "").strip().lower()
+    if raw in _TRUE:
+        return True
+    if raw in _FALSE:
+        return False
+    if raw:
+        logger.warning(
+            "%s is %r, which is neither true nor false. Ignoring it.", name, raw
+        )
+    return default
+
+
+def parse_size(raw) -> int | None:
+    """A size in bytes from ``16777216``, ``16M`` or ``16 MB``.
+
+    ``0``, ``none`` and ``unlimited`` mean no limit and give None. Anything
+    unreadable raises ValueError, so a typo is reported instead of silently
+    removing the limit.
+    """
+    if raw is None:
+        return None
+    if isinstance(raw, int):
+        return raw or None
+    text = str(raw).strip().upper().replace(" ", "")
+    if text in ("0", "NONE", "UNLIMITED"):
+        return None
+    number = text.rstrip("KMGB")
+    unit = text[len(number) :]
+    if not number.isdigit() or unit not in _SIZE_UNITS:
+        raise ValueError(f"{raw!r} is not a size such as 16777216, 16M or 16MB")
+    return int(number) * _SIZE_UNITS[unit] or None
+
+
+def operator_settings(production: bool) -> dict:
+    """The settings the operator's environment fixes for this deployment.
+
+    They describe the deployment rather than the product, so they win over
+    the product's config.py and over a feature's inject_config. The config
+    classes apply them, and the factory applies them again once the features
+    have loaded.
+    """
+    settings = {}
+    if os.getenv("MAX_CONTENT_LENGTH", "").strip():
+        settings["MAX_CONTENT_LENGTH"] = parse_size(os.environ["MAX_CONTENT_LENGTH"])
+    if production:
+        secure = env_flag("SPLENT_COOKIE_SECURE")
+        if secure is not None:
+            settings["SPLENT_COOKIE_SECURE"] = secure
+            settings["SESSION_COOKIE_SECURE"] = secure
+            settings["REMEMBER_COOKIE_SECURE"] = secure
+            settings["PREFERRED_URL_SCHEME"] = "https" if secure else "http"
+    return settings
+
+
 def _locales(raw: str, default: str) -> list[str]:
     """The languages a product offers, from a comma separated list.
 
@@ -51,9 +129,36 @@ class Config:
     # SESSION_TYPE is NOT set here — it must come from a session feature
     # (splent_feature_session_redis or splent_feature_session_filesystem)
 
+    # Overridable in the product's config.py. To change one option and keep
+    # the others, spread the default:
+    #     SQLALCHEMY_ENGINE_OPTIONS = {**BaseProd.SQLALCHEMY_ENGINE_OPTIONS,
+    #                                  "pool_size": 20}
+    SQLALCHEMY_ENGINE_OPTIONS = DEFAULT_ENGINE_OPTIONS
+    MAX_CONTENT_LENGTH = DEFAULT_MAX_CONTENT_LENGTH
+
+    # Neither cookie is readable from JavaScript, and a browser leaves both
+    # off a cross site POST. They are Secure whenever the request arrived
+    # over HTTPS (managers/cookie_security_manager.py); SPLENT_COOKIE_SECURE
+    # forces it on or off in production.
+    SPLENT_COOKIE_SECURE = "auto"
+    SESSION_COOKIE_HTTPONLY = True
+    SESSION_COOKIE_SAMESITE = "Lax"
+    REMEMBER_COOKIE_HTTPONLY = True
+    REMEMBER_COOKIE_SAMESITE = "Lax"
+
     def __init__(self):
         # Resolved at instantiation time so runtime env changes are picked up
         self.TIMEZONE = os.getenv("TIMEZONE", "Europe/Madrid")
+
+        # A copy, so a product or a feature that edits the options in place
+        # changes its own app and not the framework default every other app
+        # in the process starts from.
+        self.SQLALCHEMY_ENGINE_OPTIONS = dict(self.SQLALCHEMY_ENGINE_OPTIONS or {})
+
+        # The operator's word wins over the product's: a deployment that
+        # takes large uploads says so in its .env without a new release.
+        for key, value in operator_settings(production=False).items():
+            setattr(self, key, value)
 
         # What language the product speaks. LocaleManager has always read
         # these from app.config and nothing ever put them there, so every
@@ -101,8 +206,24 @@ class TestingConfig(Config):
 class ProductionConfig(Config):
     DEBUG = False
 
+    # Every SPLENT product in production is reached over HTTPS, with a
+    # reverse proxy terminating TLS in front of it. A cookie without Secure
+    # would also be sent over plain HTTP, where anyone on the path can read
+    # the session and take it over. The cookies are marked Secure whenever
+    # the request arrived over HTTPS, so behind the proxy
+    # SPLENT_TRUSTED_PROXIES=1 is what makes them Secure (it also makes the
+    # app see the https the proxy was reached on, so the links it builds
+    # start with https:// too). Over plain HTTP they stay usable, because a
+    # browser drops a Secure cookie that arrives over HTTP. An operator
+    # forces either way with SPLENT_COOKIE_SECURE=true or false.
+    # For URLs built outside a request (a CLI command that sends a mail).
+    # Inside a request the scheme the request arrived on is used.
+    PREFERRED_URL_SCHEME = "https"
+
     def __init__(self):
         super().__init__()
+        for key, value in operator_settings(production=True).items():
+            setattr(self, key, value)
         secret_key = os.getenv("SECRET_KEY")
         if not secret_key or not secret_key.strip():
             raise RuntimeError(

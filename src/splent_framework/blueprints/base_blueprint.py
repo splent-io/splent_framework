@@ -1,6 +1,7 @@
 # base_blueprint.py
 from flask import Blueprint, abort
 from flask import send_file as flask_send_file
+import fnmatch
 import importlib
 import logging
 import mimetypes
@@ -8,6 +9,47 @@ import os
 import sys
 
 logger = logging.getLogger(__name__)
+
+# What a feature keeps next to its assets only to build them. A source map
+# hands out the unminified source and the paths of the machine that built
+# it, and a bundler or package manifest says how the feature is put
+# together; none of it is for the browser. Matched against the file name,
+# whatever the subfolder, so a map beside a bundle in dist/ is caught as
+# well as a config beside the sources in js/.
+BUILD_ONLY_PATTERNS = (
+    "*.map",
+    "webpack.config.*",
+    "rollup.config.*",
+    "vite.config.*",
+    "babel.config.*",
+    "postcss.config.*",
+    "tailwind.config.*",
+    "tsconfig*.json",
+    "package.json",
+    "package-lock.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+)
+
+# A directory with any of these names holds a build's inputs, never its
+# output. Dotfiles (.eslintrc, .env, .babelrc) are refused by name below.
+BUILD_ONLY_DIRS = ("node_modules",)
+
+
+def is_build_only(filename: str) -> bool:
+    """Whether an asset path names a file that exists only to build assets.
+
+    ``filename`` is the path below the subfolder, as the route receives it.
+    """
+    parts = [part for part in filename.replace("\\", "/").split("/") if part]
+    if not parts:
+        return False
+    if any(part.startswith(".") and part not in (".", "..") for part in parts):
+        return True
+    if any(part in BUILD_ONLY_DIRS for part in parts[:-1]):
+        return True
+    name = parts[-1].lower()
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in BUILD_ONLY_PATTERNS)
 
 
 def create_blueprint(import_name: str, **kwargs) -> "BaseBlueprint":
@@ -154,6 +196,12 @@ class BaseBlueprint(Blueprint):
         # may be reached.
         allowed_subfolders = {"js", "css", "dist", "vendor"}
         if subfolder not in allowed_subfolders:
+            abort(404)
+
+        # Build inputs and source maps answer as if they were not there,
+        # rather than 403, so the route does not confirm what a feature
+        # keeps beside its assets.
+        if is_build_only(filename):
             abort(404)
 
         requested_path, base_dir = self._resolve_asset_path(subfolder, filename)

@@ -50,6 +50,11 @@ package-dir = { "" = "src" }
 [tool.setuptools.packages.find]
 where = ["src"]
 
+# The framework's own catalog (the 403 page it draws). Without this the
+# wheel would ship the code and leave the Spanish copy behind.
+[tool.setuptools.package-data]
+splent_framework = ["translations/*.pot", "translations/*/LC_MESSAGES/*.po", "translations/*/LC_MESSAGES/*.mo"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]

@@ -16,6 +16,9 @@ DOCUMENTED_SEQUENCE = [
     "namespaces",
     "config",
     "proxies",
+    "security_headers",
+    "cookie_security",
+    "static_cache",
     "database",
     "logging",
     "error_handlers",
@@ -24,6 +27,8 @@ DOCUMENTED_SEQUENCE = [
     "csrf_prepare",
     "features",
     "sessions",
+    "session_cookies",
+    "operator_settings",
     "csrf",
 ]
 

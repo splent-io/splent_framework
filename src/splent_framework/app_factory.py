@@ -32,8 +32,28 @@ from splent_framework.managers.jinja_manager import JinjaManager
 from splent_framework.managers.locale_manager import LocaleManager
 from splent_framework.managers.feature_manager import FeatureManager
 from splent_framework.managers.proxy_manager import ProxyManager
+from splent_framework.managers.cookie_security_manager import CookieSecurityManager
+from splent_framework.managers.security_headers_manager import SecurityHeadersManager
+from splent_framework.managers.static_cache_manager import StaticCacheManager
+from splent_framework.managers.config_manager import resolve_config_name
+from splent_framework.configuration.default_config import operator_settings
 
 logger = logging.getLogger(__name__)
+
+
+def apply_operator_settings(app, config_name: str | None = None) -> None:
+    """Apply the operator's environment again, after the features loaded.
+
+    A feature's inject_config runs after the product's config, so without
+    this a feature that raises MAX_CONTENT_LENGTH or sets the cookie flags
+    would silently overrule what the deployment's .env says.
+    """
+    production = resolve_config_name(config_name) == "production"
+    trace = app.extensions.setdefault("splent_config_trace", {})
+    for key, value in operator_settings(production).items():
+        app.config[key] = value
+        trace[key] = {"value": value, "source": "operator environment", "action": "set"}
+
 
 # Initialisation pipeline. Order matters.
 # Each step is a (label, callable) pair.  The callable receives (app, **kwargs).
@@ -47,6 +67,15 @@ _PIPELINE = [
     # (rate limits, audit trails, logs) has to see the same answer, and the
     # answer is decided by the WSGI middleware rather than by any of them.
     ("proxies", lambda app, **kw: ProxyManager.init_app(app)),
+    # Registered before any feature, so their after-request hooks run first
+    # and a header a feature sets is kept. The static cache comes second, so
+    # its hook runs before the security one and a versioned asset already
+    # carries its caching when the no-store rule looks at it.
+    ("security_headers", lambda app, **kw: SecurityHeadersManager.init_app(app)),
+    # Before the features too, so its hook sees the cookies they set
+    # (Flask-Login's remember-me) and marks them Secure over HTTPS.
+    ("cookie_security", lambda app, **kw: CookieSecurityManager.init_app(app)),
+    ("static_cache", lambda app, **kw: StaticCacheManager.init_app(app)),
     ("database", lambda app, **kw: MigrationManager(app)),
     ("logging", lambda app, **kw: LoggingManager(app).setup_logging()),
     (
@@ -66,9 +95,22 @@ _PIPELINE = [
         ).register_features(),
     ),
     ("sessions", lambda app, **kw: SessionManager(app)),
-    # Last, after the features and the session: a session feature may set
-    # the cookie keys this step defaults (SameSite, HttpOnly). Binds the
-    # instance prepared before the features, with their exemptions.
+    # The session cookie is written by the interface the session feature
+    # installed, after every after-request hook, so it is wrapped here.
+    (
+        "session_cookies",
+        lambda app, **kw: CookieSecurityManager.follow_the_request(app),
+    ),
+    # The deployment's own settings have the last word, after the product's
+    # config and every feature's inject_config.
+    (
+        "operator_settings",
+        lambda app, **kw: apply_operator_settings(app, kw.get("config_name")),
+    ),
+    # Last, after the features and the session. Binds the instance prepared
+    # before the features, with their exemptions. The cookie keys it
+    # defaults (SameSite, HttpOnly) come from Config already; its fallback
+    # only matters for a product config that does not inherit from it.
     ("csrf", lambda app, **kw: CSRFManager(app)),
 ]
 

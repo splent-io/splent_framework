@@ -103,6 +103,23 @@ class FeatureEntryParser:
 # SRP: locate the feature directory on the filesystem
 # ---------------------------------------------------------------------------
 
+# Set by ``splent feature:test`` for the feature whose suite it runs:
+# ``name=directory[,name=directory]``, the directory being the feature's root
+# (the one holding src/). The tests come from that copy, usually the editable
+# working copy, so the app under test has to import the same copy even when
+# the product pins another version of the feature.
+FEATURE_SOURCES_ENV = "SPLENT_FEATURE_SOURCES"
+
+
+def feature_source_overrides() -> dict[str, str]:
+    """The feature copies SPLENT_FEATURE_SOURCES names, by feature name."""
+    overrides = {}
+    for item in os.getenv(FEATURE_SOURCES_ENV, "").split(","):
+        name, sep, path = item.partition("=")
+        if sep and name.strip() and path.strip():
+            overrides[name.strip()] = path.strip()
+    return overrides
+
 
 class FeatureLinkResolver:
     """Locate the symlink (or plain directory) for a feature on the filesystem.
@@ -137,7 +154,17 @@ class FeatureLinkResolver:
         container) rather than expanding to the host absolute path.
 
         Raises FeatureError if no matching path exists.
+
+        A copy named in SPLENT_FEATURE_SOURCES wins over the product's link.
         """
+        override = feature_source_overrides().get(ref.name)
+        if override:
+            if not os.path.isdir(override):
+                raise FeatureError(
+                    f"{FEATURE_SOURCES_ENV} names {override} for {ref.name}, "
+                    "which is not a directory"
+                )
+            return os.path.abspath(override)
         link_path = self._expected_path(features_dir, ref)
         if not os.path.exists(link_path):
             link_path = self._fallback_path(features_dir, ref, link_path)

@@ -5,7 +5,8 @@ All framework and CLI code that needs to *read* a pyproject.toml should go
 through this class instead of calling ``tomllib.load()`` directly.
 
 Write operations (feature add/remove, version bumps) are CLI-specific and
-remain in the CLI using ``tomli_w``.
+remain in the CLI, which edits the file in place so comments and layout stay
+(``splent_cli.utils.toml_edit``).
 
 Usage::
 

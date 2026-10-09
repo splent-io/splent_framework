@@ -33,6 +33,11 @@ logger = logging.getLogger(__name__)
 
 _babel: Babel | None = None
 
+#: The catalog for the strings the framework itself shows a reader.
+FRAMEWORK_TRANSLATIONS = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "translations"
+)
+
 
 def _canonical(code) -> str:
     """A locale spelled the way Babel reads it: ``pt-BR`` becomes ``pt_BR``.
@@ -162,6 +167,19 @@ class LocaleManager:
         # Store reference for feature translation directory registration
         app.extensions["splent_babel"] = _babel
         app.extensions["splent_translation_dirs"] = []
+
+        # The framework's own catalog, for the few pages it draws itself
+        # (the 403 inside the product's shell). First in the list, because
+        # flask-babel merges the catalogs in order and the later one wins:
+        # a feature that words the same message differently has the last
+        # say for its product.
+        live = getattr(app.extensions.get("babel"), "translation_directories", None)
+        if (
+            isinstance(live, list)
+            and os.path.isdir(FRAMEWORK_TRANSLATIONS)
+            and FRAMEWORK_TRANSLATIONS not in live
+        ):
+            live.insert(0, FRAMEWORK_TRANSLATIONS)
 
         # Every page needs the active language in its <html> tag, and it is
         # this manager that decides what the active language is. Leaving each

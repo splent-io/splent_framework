@@ -1,0 +1,33 @@
+# Strings the framework itself shows a reader.
+# Features load their catalogs after this one, so a feature may reword any
+# of them for its product.
+msgid ""
+msgstr ""
+"Project-Id-Version: splent_framework\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: managers/error_handler_manager.py
+msgid "Access denied"
+msgstr ""
+
+#: managers/error_handler_manager.py
+msgid "Your account cannot open this screen."
+msgstr ""
+
+#: managers/error_handler_manager.py
+msgid "Back to the site"
+msgstr ""
+
+#: managers/error_handler_manager.py
+msgid "The request body is larger than the {limit} limit."
+msgstr ""
+
+#: managers/error_handler_manager.py
+msgid "The request body is too large."
+msgstr ""
+
+#: managers/error_handler_manager.py
+msgid "Sign in with an account that can open this screen."
+msgstr ""
