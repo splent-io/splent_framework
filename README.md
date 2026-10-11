@@ -54,4 +54,7 @@ Full docs, tutorials, and architecture reference at **[docs.splent.io](https://d
 
 ## License
 
-Creative Commons CC BY 4.0 - SPLENT - Diverso Lab
+splent_framework is free software under the GNU Lesser General Public
+License, version 3 or any later version (LGPL-3.0-or-later). See
+`COPYING.LESSER`, and `COPYING` for the GNU General Public License it builds
+on. A product built on the framework can carry any license of its own choice.

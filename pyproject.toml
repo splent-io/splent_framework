@@ -9,7 +9,8 @@ description = "SPLENT-FRAMEWORK is a set of libraries for agile product developm
 readme = "README.md"
 requires-python = ">=3.13"
 authors = [{ name = "DiversoLab", email = "diversolab@us.es" }]
-license-files = ["LICENSE"]
+license = "LGPL-3.0-or-later"
+license-files = ["COPYING", "COPYING.LESSER"]
 
 dependencies = [
     "python-dotenv==1.0.1",
