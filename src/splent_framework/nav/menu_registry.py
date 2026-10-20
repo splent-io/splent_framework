@@ -384,22 +384,24 @@ def menu(section: str = "main") -> list:
     """
     for resolved in menu_sections():
         if resolved["key"] == section:
-            return resolved["items"]
+            return resolved["entries"]
     return []
 
 
 def menu_sections() -> list:
     """The sidebar's sections the account sees, each with its entries.
 
-    ``[{"key", "label", "items": [...]}]`` in section order, leaving out
-    the sections with nothing to show.
+    ``[{"key", "label", "entries": [...]}]`` in section order, leaving out
+    the sections with nothing to show. The key is ``entries`` and not
+    ``items`` because a template reads ``section.items`` as the dict's
+    ``items`` method.
     """
     return _resolved("main", _items)
 
 
 def user_menu() -> list:
     """The user menu entries the current account sees, in section order."""
-    return [entry for section in user_menu_sections() for entry in section["items"]]
+    return [entry for section in user_menu_sections() for entry in section["entries"]]
 
 
 def user_menu_sections() -> list:
@@ -466,7 +468,7 @@ def _resolve(registry: dict) -> list:
         {
             "key": section.key,
             "label": _text(section.label),
-            "items": [
+            "entries": [
                 _as_dict(item, url, item.key == current) for item, url in entries
             ],
         }

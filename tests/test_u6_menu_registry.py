@@ -501,7 +501,7 @@ class TestUrlsAndCurrentEntry:
         )
         register_menu_item("users", "Users", endpoint="admin.users", section="main")
         with serving(app, "/admin/users", account="user"):
-            flat = [item for s in menu_sections() for item in s["items"]]
+            flat = [item for s in menu_sections() for item in s["entries"]]
         assert [(item["key"], item["active"]) for item in flat] == [
             ("users", True),
             ("admin", False),
@@ -667,7 +667,7 @@ class TestLabels:
         with serving(spanish_app, account="user"):
             section = menu_sections()[0]
         assert section["label"] == "Menú"
-        assert section["items"][0]["label"] == "Explorar"
+        assert section["entries"][0]["label"] == "Explorar"
 
     def test_a_lazy_label(self, spanish_app):
         register_menu_item("explore", lazy_gettext("Explore"), endpoint="explore.index")
@@ -809,7 +809,7 @@ class TestUserMenu:
             "tokens", "API tokens", href="/tokens", section="developer"
         )
         with serving(app, account="user"):
-            assert [(s["key"], keys(s["items"])) for s in user_menu_sections()] == [
+            assert [(s["key"], keys(s["entries"])) for s in user_menu_sections()] == [
                 ("developer", ["tokens"]),
                 ("account", ["profile"]),
             ]
@@ -887,12 +887,18 @@ class TestJinja:
         }.items():
             assert app.jinja_env.globals[name] is func
 
+    def test_a_section_holds_its_entries_under_entries(self, app):
+        # Not "items": a template reads section.items as the dict's method.
+        register_menu_item("explore", "Explore", endpoint="explore.index")
+        with serving(app, account="user"):
+            assert sorted(menu_sections()[0]) == ["entries", "key", "label"]
+
     def test_a_template_draws_the_menu(self, app):
         JinjaManager(app)
         register_menu_item("explore", "Explore", endpoint="explore.index", badge=2)
         source = (
             "{% for s in menu_sections() %}[{{ s.label }}]"
-            "{% for i in s['items'] %}<a href='{{ i.url }}'"
+            "{% for i in s.entries %}<a href='{{ i.url }}'"
             "{% if i.aria_current %} aria-current='{{ i.aria_current }}'{% endif %}>"
             "{{ i.label }}{% if i.badge %} ({{ i.badge }}){% endif %}</a>"
             "{% endfor %}{% endfor %}"
