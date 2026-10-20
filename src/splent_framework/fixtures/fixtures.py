@@ -1,6 +1,7 @@
 import pytest
 from sqlalchemy import text
 from splent_framework.db import db
+from splent_framework.decorators.decorators import isolated_access_policies
 from splent_framework.utils.app_loader import get_create_app_in_testing_mode
 
 
@@ -62,4 +63,15 @@ def clean_database(test_app):
     """
     with test_app.app_context():
         _reset_db()
+        yield
+
+
+@pytest.fixture(scope="function")
+def no_access_policies():
+    """
+    Runs the test with no access policies registered, and restores the ones
+    other features registered at startup when it ends. Use it to test a
+    feature's own role gate, or register a policy inside the test.
+    """
+    with isolated_access_policies():
         yield

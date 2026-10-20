@@ -16,8 +16,10 @@ from flask import Blueprint, Flask
 from flask_login import LoginManager, login_user
 
 from splent_framework.decorators.decorators import (
+    _policies,
     clear_access_policies,
     has_role,
+    isolated_access_policies,
     register_access_policy,
     role_required,
 )
@@ -239,3 +241,31 @@ class TestAccessPolicy:
 
         register_access_policy("events.admin", second)
         assert "replaced" in caplog.text
+
+
+class TestIsolatedAccessPolicies:
+    @staticmethod
+    def _startup(user, endpoint, args):
+        return True
+
+    def test_the_block_starts_empty_and_the_registry_comes_back(self):
+        register_access_policy("events.admin", self._startup)
+        try:
+            with isolated_access_policies():
+                assert _policies == {}
+                register_access_policy("post.admin", lambda u, e, a: False)
+
+            assert _policies == {"events.admin": self._startup}
+        finally:
+            clear_access_policies()
+
+    def test_the_registry_comes_back_after_an_error(self):
+        register_access_policy("events.admin", self._startup)
+        try:
+            with pytest.raises(RuntimeError):
+                with isolated_access_policies():
+                    raise RuntimeError("boom")
+
+            assert _policies == {"events.admin": self._startup}
+        finally:
+            clear_access_policies()

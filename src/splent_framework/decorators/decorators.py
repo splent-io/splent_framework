@@ -1,4 +1,5 @@
 import logging
+from contextlib import contextmanager
 from functools import wraps
 
 from flask import abort, current_app, request
@@ -54,6 +55,24 @@ def register_access_policy(endpoint_prefix: str, policy) -> None:
 def clear_access_policies() -> None:
     """Remove every registered policy. Intended for use in test teardown."""
     _policies.clear()
+
+
+@contextmanager
+def isolated_access_policies():
+    """Run a block with no access policies, and put the registered ones back.
+
+    A feature's tests check its own gate this way in a product where another
+    feature registered a policy at startup; clearing the registry instead
+    would leave the rest of the test session without that policy. Policies
+    registered inside the block are dropped when it ends.
+    """
+    saved = dict(_policies)
+    _policies.clear()
+    try:
+        yield
+    finally:
+        _policies.clear()
+        _policies.update(saved)
 
 
 def _policy_decision(endpoint: str, view_args) -> bool | None:
