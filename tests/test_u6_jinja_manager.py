@@ -1,6 +1,6 @@
 """JinjaManager, the globals every template across every feature relies on.
 
-template-system.md documents seven of them. Renaming or dropping one breaks
+template-system.md documents each of them. Renaming or dropping one breaks
 templates at render time, with nothing failing before a reader opens the
 page, so each is pinned here by name and by what it is.
 """
@@ -17,6 +17,7 @@ from splent_framework.hooks.template_hooks import (
 )
 from splent_framework.i18n import localized
 from splent_framework.managers.jinja_manager import JinjaManager
+from splent_framework.managers.security_headers_manager import csp_nonce
 from splent_framework.settings.settings_schema import get_config, setting_value
 
 DOCUMENTED_GLOBALS = {
@@ -26,6 +27,7 @@ DOCUMENTED_GLOBALS = {
     "localized": localized,
     "feature_setting": setting_value,
     "feature_settings": get_config,
+    "csp_nonce": csp_nonce,
 }
 
 
@@ -59,12 +61,12 @@ class TestGlobals:
             assert jinja_globals.get(name) is func, name
         assert callable(jinja_globals.get("has_endpoint"))
 
-    def test_there_are_seven(self, app):
+    def test_there_are_eight(self, app):
         """The documented list, so a new global is a documentation change
         too and not only a code one."""
         JinjaManager(app)
         names = set(DOCUMENTED_GLOBALS) | {"has_endpoint"}
-        assert len(names) == 7
+        assert len(names) == 8
         assert names <= set(app.jinja_env.globals)
 
     def test_has_endpoint_answers_for_this_products_routes(self, app):

@@ -52,6 +52,14 @@ The policy, applied after every request:
     ``Content-Security-Policy-Report-Only``, which reports what would break
     without breaking it.
 
+    The policy is sent exactly as written. Each request also has a nonce,
+    :func:`csp_nonce`, which templates read as ``csp_nonce()`` and put on the
+    tags they own (``<script nonce="{{ csp_nonce() }}">``). Nothing adds it to
+    the header yet, so it changes nothing today. A later version will add
+    ``'nonce-<value>'`` to the ``script-src`` and ``style-src`` of the policy
+    it sends, asking the same function from this hook, and a tag that
+    carries the nonce now is allowed then without being touched again.
+
 A header that a view or a feature already set is kept as it is, so an
 endpoint meant to be embedded elsewhere sets its own X-Frame-Options or
 frame-ancestors. ``SPLENT_SECURITY_HEADERS=false`` turns the whole policy
@@ -64,8 +72,9 @@ operator can set the rest in the deployment's .env.
 
 import logging
 import os
+import secrets
 
-from flask import current_app, g, request
+from flask import current_app, g, has_request_context, request
 
 from splent_framework.managers.static_cache_manager import is_asset_endpoint
 
@@ -95,6 +104,34 @@ _FALSE = {"0", "false", "no", "off"}
 
 # Set once per app, when a proxy said https and the app did not believe it.
 _WARNED_KEY = "splent_security_headers_proxy_warned"
+
+# 16 random bytes, 128 bits, the least the CSP specification asks of a nonce.
+# token_urlsafe writes them in 22 characters of base64url, which the
+# nonce-source grammar accepts.
+NONCE_BYTES = 16
+_NONCE_ATTR = "_splent_csp_nonce"
+
+
+def csp_nonce() -> str:
+    """The Content-Security-Policy nonce of the request being served.
+
+    Made on the first call and kept in ``flask.g``, so every tag of one
+    response carries the same value, and the next request gets a new one.
+    The nonce remembers the request it was made for, because ``g`` belongs
+    to the app context and a test (or anything else) that keeps one app
+    context open serves several requests in the same ``g``.
+
+    Outside a request (an email rendered in an app context) the value is
+    stable for that app context. Outside any app context it raises
+    RuntimeError, as ``flask.g`` does.
+    """
+    owner = request._get_current_object() if has_request_context() else None
+    kept = g.get(_NONCE_ATTR)
+    if kept is not None and kept[0] is owner:
+        return kept[1]
+    nonce = secrets.token_urlsafe(NONCE_BYTES)
+    setattr(g, _NONCE_ATTR, (owner, nonce))
+    return nonce
 
 
 def setting(app, key, default=None):
