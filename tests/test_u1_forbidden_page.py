@@ -10,7 +10,8 @@ screen would have had to write the same handler.
 So the framework answers 403 the way it answers the others: the product's
 ``handle_403`` if its errors.py has one, else the product's ``403.html``,
 else an ``errors/403.html`` a feature ships, else a page of its own inside
-the product's shell (``base_template.html``), in the language in force.
+the application shell, ``shell("app")`` (the product's ``base_template.html``
+unless ``SPLENT_SHELL_APP`` names another template), in the language in force.
 Only when there is no shell either does the reader get the plain answer,
 still a 403.
 """
@@ -40,6 +41,7 @@ SHELL = """<!DOCTYPE html>
 @pytest.fixture(autouse=True)
 def no_product(monkeypatch):
     monkeypatch.setenv("SPLENT_APP", "nonexistent_product_xyz")
+    monkeypatch.delenv("SPLENT_SHELL_APP", raising=False)
 
 
 def _app(templates=None, *, locale=None, tmp_path=None):
@@ -98,6 +100,19 @@ def test_the_page_is_drawn_inside_the_products_shell(tmp_path):
     # Not a page for search engines, whatever address it answered.
     assert '<meta name="robots" content="noindex, nofollow">' in html
     assert "Werkzeug" not in html and "<title>403 Forbidden" not in html
+
+
+def test_the_page_follows_the_application_shell_setting(tmp_path):
+    panel = SHELL.replace("the product's sidebar", "the panel's sidebar")
+    app = _app({"base_template.html": SHELL, "my_panel.html": panel}, tmp_path=tmp_path)
+    app.config["SPLENT_SHELL_APP"] = "my_panel.html"
+
+    response = app.test_client().get("/gated")
+    html = response.get_data(as_text=True)
+
+    assert response.status_code == 403
+    assert "the panel's sidebar" in html and "the product's sidebar" not in html
+    assert "Access denied" in html
 
 
 def test_the_page_speaks_the_language_in_force(tmp_path):

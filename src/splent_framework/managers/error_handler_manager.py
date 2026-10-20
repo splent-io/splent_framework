@@ -5,12 +5,15 @@ from flask import current_app, jsonify, render_template, render_template_string,
 from jinja2 import TemplateNotFound
 from werkzeug.exceptions import HTTPException, InternalServerError
 
+from splent_framework.layout.shells import shell
 from splent_framework.managers.config_manager import import_product_module
 
 # The 403 the framework draws itself when neither the product nor a feature
-# ships one: the product's own shell, so the account keeps its sidebar and
+# ships one: the application shell, so the account keeps its sidebar and
 # everything it can still do, with the copy the admin panel's 403 uses.
-FORBIDDEN_PAGE = """{% extends "base_template.html" %}
+# ``layout`` is shell("app"), base_template.html unless SPLENT_SHELL_APP
+# names another template.
+FORBIDDEN_PAGE = """{% extends layout %}
 {% block title %}{{ title }}{% if site_name %} · {{ site_name }}{% endif %}{% endblock %}
 {% block head %}{{ super() }}<meta name="robots" content="noindex, nofollow">{% endblock %}
 {% block content %}
@@ -170,8 +173,10 @@ class ErrorHandlerManager:
         it gets a page, and no feature has to write a handler of its own.
         In order: the product's ``403.html``, an ``errors/403.html`` that a
         feature (a theme, a skin) ships, then the framework's page inside
-        the product's ``base_template.html``. Without a shell, or if the
-        page cannot be drawn, the plain 403 rather than a server error.
+        the application shell, ``shell("app")``, which is the product's
+        ``base_template.html`` unless ``SPLENT_SHELL_APP`` names another
+        template. Without a shell, or if the page cannot be drawn, the
+        plain 403 rather than a server error.
         """
         app.logger.warning("Forbidden: %s", str(e))
         try:
@@ -185,6 +190,7 @@ class ErrorHandlerManager:
             return (
                 render_template_string(
                     FORBIDDEN_PAGE,
+                    layout=shell("app"),
                     title=_translate("Access denied"),
                     text=_translate(
                         "Sign in with an account that can open this screen."
