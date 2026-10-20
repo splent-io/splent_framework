@@ -6,6 +6,7 @@ from splent_framework.hooks.template_hooks import (
     render_template_hooks,
 )
 from splent_framework.i18n import localized
+from splent_framework.layout.shells import shell
 from splent_framework.managers.security_headers_manager import csp_nonce
 from splent_framework.settings.settings_schema import get_config, setting_value
 
@@ -46,6 +47,9 @@ class JinjaManager:
         # installed, degrading to nothing otherwise: {% if
         # has_endpoint('edition_staff.admin_edition') %}…{% endif %}.
         self.app.jinja_env.globals["has_endpoint"] = self._has_endpoint
+        # The layout a page extends, by shell rather than by file name:
+        # {% extends shell('app') %}. See layout/shells.py.
+        self.app.jinja_env.globals["shell"] = shell
         # The request's Content-Security-Policy nonce, for the tags a
         # template owns: <script nonce="{{ csp_nonce() }}">.
         self.app.jinja_env.globals["csp_nonce"] = csp_nonce

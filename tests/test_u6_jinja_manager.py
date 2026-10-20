@@ -16,6 +16,7 @@ from splent_framework.hooks.template_hooks import (
     render_template_hooks,
 )
 from splent_framework.i18n import localized
+from splent_framework.layout import shell
 from splent_framework.managers.jinja_manager import JinjaManager
 from splent_framework.managers.security_headers_manager import csp_nonce
 from splent_framework.settings.settings_schema import get_config, setting_value
@@ -27,6 +28,7 @@ DOCUMENTED_GLOBALS = {
     "localized": localized,
     "feature_setting": setting_value,
     "feature_settings": get_config,
+    "shell": shell,
     "csp_nonce": csp_nonce,
 }
 
@@ -61,12 +63,12 @@ class TestGlobals:
             assert jinja_globals.get(name) is func, name
         assert callable(jinja_globals.get("has_endpoint"))
 
-    def test_there_are_eight(self, app):
+    def test_there_are_nine(self, app):
         """The documented list, so a new global is a documentation change
         too and not only a code one."""
         JinjaManager(app)
         names = set(DOCUMENTED_GLOBALS) | {"has_endpoint"}
-        assert len(names) == 8
+        assert len(names) == 9
         assert names <= set(app.jinja_env.globals)
 
     def test_has_endpoint_answers_for_this_products_routes(self, app):
