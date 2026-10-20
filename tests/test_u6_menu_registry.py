@@ -5,7 +5,11 @@ Covers:
   audiences, clear_menus restores the defaults
 - who sees an entry: the section's audience, the roles, an access policy
   covering the endpoint, an inactive account
-- the current entry: the longest endpoint prefix of the whole menu wins
+- an entry without roles takes the roles role_required gives its screen
+- the URL is built first, so no policy is asked about a missing endpoint,
+  and outside a request the menus answer without raising
+- the current entry: the longest endpoint prefix of the whole menu wins,
+  and a match prefix without a dot is warned about once
 - badges: asked only for entries the account sees, once per request
 - labels: translated at render time, lazy strings and callables
 - the product's [tool.splent.layout.menu]: hide, order, unknown keys
@@ -24,8 +28,9 @@ from flask_babel import Babel, lazy_gettext
 from flask_login import LoginManager, login_user
 
 from splent_framework.decorators.decorators import (
-    clear_access_policies,
+    isolated_access_policies,
     register_access_policy,
+    role_required,
 )
 from splent_framework.managers.jinja_manager import JinjaManager
 from splent_framework.nav import menu_registry
@@ -69,11 +74,12 @@ ACCOUNTS = {
 
 @pytest.fixture(autouse=True)
 def clean_registries():
+    # isolated_access_policies, not clear_access_policies: the policies other
+    # tests of the session registered come back when each test ends.
     clear_menus()
-    clear_access_policies()
-    yield
+    with isolated_access_policies():
+        yield
     clear_menus()
-    clear_access_policies()
 
 
 def _view(name):
@@ -104,6 +110,18 @@ def app():
         for rule, endpoint in rules:
             blueprint.add_url_rule(rule, endpoint, _view(endpoint))
         app.register_blueprint(blueprint)
+
+    # Screens gated by role, as a feature writes them.
+    panel = Blueprint("panel", __name__)
+    gated = {
+        "reviews": role_required("admin", "staff"),
+        "secrets": role_required("admin"),
+        "sealed": role_required(),
+    }
+    for endpoint, guard in gated.items():
+        panel.add_url_rule(f"/panel/{endpoint}", endpoint, guard(_view(endpoint)))
+    app.register_blueprint(panel)
+
     app.add_url_rule("/", "home", _view("home"))
     return app
 
@@ -346,6 +364,69 @@ class TestVisibility:
             assert [s["key"] for s in menu_sections()] == ["anonymous"]
 
 
+class TestTheRolesOfTheScreen:
+    """An entry that names no roles asks for the ones role_required gives
+    its screen, so the menu never offers a door that answers 403."""
+
+    def test_only_the_accounts_the_screen_lets_in_see_it(self, app):
+        register_menu_item("secrets", "Secrets", endpoint="panel.secrets")
+        register_menu_item("reviews", "Reviews", endpoint="panel.reviews")
+        expected = {
+            "admin": ["reviews", "secrets"],
+            "staff": ["reviews"],
+            "user": [],
+        }
+        for account, shown in expected.items():
+            with serving(app, account=account):
+                assert keys(menu()) == shown, account
+
+    def test_a_screen_open_to_no_role(self, app):
+        register_menu_item("sealed", "Sealed", endpoint="panel.sealed")
+        with serving(app, account="admin"):
+            assert menu() == []
+
+    def test_an_inactive_account_does_not_see_it(self, app):
+        register_menu_item("secrets", "Secrets", endpoint="panel.secrets")
+        register_menu_item("explore", "Explore", endpoint="explore.index")
+        with serving(app, account="inactive_admin"):
+            assert keys(menu()) == ["explore"]
+
+    def test_a_visitor_who_is_not_signed_in_does_not_see_it(self, app):
+        register_menu_section("help", "Help", 600, audience="everyone")
+        register_menu_item(
+            "secrets", "Secrets", endpoint="panel.secrets", section="help"
+        )
+        with serving(app):
+            assert menu("help") == []
+        with serving(app, account="admin"):
+            assert keys(menu("help")) == ["secrets"]
+
+    def test_an_access_policy_opens_it(self, app):
+        register_access_policy(
+            "panel.secrets", lambda user, endpoint, args: user.role == "user" or None
+        )
+        register_menu_item("secrets", "Secrets", endpoint="panel.secrets")
+        with serving(app, account="user"):
+            assert keys(menu()) == ["secrets"]
+        with serving(app, account="staff"):
+            assert menu() == []
+
+    def test_an_access_policy_closes_it(self, app):
+        register_access_policy("panel.", lambda user, endpoint, args: False)
+        register_menu_item("secrets", "Secrets", endpoint="panel.secrets")
+        with serving(app, account="admin"):
+            assert menu() == []
+
+    def test_roles_the_entry_names_win_over_the_screens(self, app):
+        register_menu_item(
+            "reviews", "Reviews", endpoint="panel.reviews", roles=("admin",)
+        )
+        with serving(app, account="staff"):
+            assert menu() == []
+        with serving(app, account="admin"):
+            assert keys(menu()) == ["reviews"]
+
+
 # ---------------------------------------------------------------------------
 # URLs and the current entry
 # ---------------------------------------------------------------------------
@@ -367,6 +448,19 @@ class TestUrlsAndCurrentEntry:
         register_menu_item("explore", "Explore", endpoint="explore.index")
         with serving(app, account="user"):
             assert keys(menu()) == ["explore"]
+
+    def test_no_policy_is_asked_about_an_endpoint_this_product_lacks(self, app):
+        asked = []
+        register_access_policy(
+            "dataset.", lambda user, endpoint, args: asked.append(endpoint) or None
+        )
+        register_menu_item("datasets", "Datasets", endpoint="dataset.list")
+        register_menu_item(
+            "review", "Review", endpoint="dataset.review", roles=("admin",)
+        )
+        with serving(app, account="admin"):
+            assert menu() == []
+        assert asked == []
 
     def test_the_entry_of_the_screen_is_current(self, app):
         register_menu_item("explore", "Explore", endpoint="explore.index")
@@ -412,6 +506,23 @@ class TestUrlsAndCurrentEntry:
             ("users", True),
             ("admin", False),
         ]
+
+    def test_a_match_without_a_dot_is_said_once(self, caplog):
+        with caplog.at_level(logging.WARNING, logger=menu_registry.__name__):
+            register_menu_item("admin", "Admin", href="/admin/", match="admin")
+            register_menu_item(
+                "panel", "Panel", href="/panel/", match=("panel.", "admin")
+            )
+        warnings = [r.getMessage() for r in caplog.records]
+        assert len(warnings) == 1
+        assert "'admin'" in warnings[0] and "'admin.'" in warnings[0]
+
+    def test_a_blueprint_match_and_the_default_match_are_quiet(self, caplog):
+        with caplog.at_level(logging.WARNING, logger=menu_registry.__name__):
+            register_menu_item("admin", "Admin", href="/admin/", match="admin.")
+            # An app route has no blueprint, so its endpoint has no dot.
+            register_menu_item("home", "Home", endpoint="home")
+        assert caplog.records == []
 
     def test_several_prefixes(self, app):
         register_menu_item(
@@ -727,6 +838,37 @@ class TestPerRequest:
             assert [(i["key"], i["active"]) for i in menu("anonymous")] == [
                 ("start", False)
             ]
+
+    def test_outside_a_request_an_endpoint_entry_is_left_out(self, app):
+        # Without SERVER_NAME, url_for raises RuntimeError outside a request.
+        register_menu_item("start", "Start", href="/", section="anonymous")
+        register_menu_item(
+            "login", "Log in", endpoint="auth.login", section="anonymous"
+        )
+        register_user_menu_item(
+            "signin", "Sign in", endpoint="auth.login", section="anonymous"
+        )
+        with app.app_context():
+            assert keys(menu("anonymous")) == ["start"]
+            assert [s["key"] for s in menu_sections()] == ["anonymous"]
+            assert user_menu() == []
+            assert user_menu_sections() == []
+
+    def test_outside_a_request_with_a_server_name_the_url_is_built(self, app):
+        app.config["SERVER_NAME"] = "example.org"
+        register_menu_item(
+            "login", "Log in", endpoint="auth.login", section="anonymous"
+        )
+        with app.app_context():
+            assert [i["url"] for i in menu("anonymous")] == ["http://example.org/login"]
+
+    def test_outside_any_app_context_the_menus_are_empty(self):
+        register_menu_item("start", "Start", href="/", section="anonymous")
+        register_user_menu_item("login", "Log in", href="/login", section="anonymous")
+        assert menu("anonymous") == []
+        assert menu_sections() == []
+        assert user_menu() == []
+        assert user_menu_sections() == []
 
 
 # ---------------------------------------------------------------------------

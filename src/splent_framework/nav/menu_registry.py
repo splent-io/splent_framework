@@ -15,7 +15,9 @@
 # Who sees an entry is decided once, here. The section says who it is for
 # (signed-in accounts, anonymous visitors or everyone), the roles narrow it,
 # and has_role() consults the access policies of the endpoint, so the menu
-# never offers a door that answers 403.
+# never offers a door that answers 403. An entry that names no roles takes
+# the ones its screen asks for through role_required, so a feature that
+# forgets them still hides the door.
 #
 # The product hides or reorders entries by key in its pyproject.toml:
 #
@@ -32,11 +34,16 @@
 # import time is gone after the next app is built. Re-registering a key
 # replaces the earlier entry, which is how a refiner changes its base's.
 # Not thread-safe for writes; never register from a request handler.
+#
+# The registries are process-wide, not per app. Every app the process
+# builds clears them and fills them again, so the last app built wins: a
+# process that builds two apps (a test session) serves the second one's
+# entries in both.
 
 import logging
 from dataclasses import dataclass
 
-from flask import current_app, g, has_request_context, request
+from flask import current_app, g, has_app_context, has_request_context, request
 
 logger = logging.getLogger(__name__)
 
@@ -63,9 +70,12 @@ _LAYOUT_MENU_OPTIONS = ("hide", "order")
 # section and the badges are evaluated once per page.
 _CACHE_ATTR = "_splent_menus"
 
-# Sections already reported as unknown, so a typo is logged once per process
+# Sections already reported as unknown, so a typo is logged once per app
 # and not on every page.
 _warned_sections: set = set()
+
+# match prefixes already reported for having no dot, once per app as well.
+_warned_matches: set = set()
 
 
 @dataclass(frozen=True)
@@ -116,7 +126,7 @@ def register_menu_section(
     """Declare a section of the menus, or change one.
 
     Args:
-        key: stable identifier, the ``section`` items name.
+        key: stable identifier, the ``section`` its entries name.
         label: the heading. A string is translated at render time through
             gettext; a lazy string or a zero-argument callable also works.
         order: lower sorts first. The defaults use 100 to 500.
@@ -168,15 +178,19 @@ def register_menu_item(
             registered).
         order: lower sorts first within the section; ties sort by key.
         roles: the roles that see it, the roles its screen asks for. None
-            means everyone the section is for. With an endpoint, an access
-            policy covering it decides first, as it does for the screen.
+            means everyone the section is for, narrowed to the roles of
+            role_required when the endpoint's view is gated by it. With an
+            endpoint, an access policy covering it decides first, as it
+            does for the screen.
         badge: a value to show next to the label (a count), or a
             zero-argument callable that returns it. A callable is asked
             only for an entry the account sees, once per request. None,
             0 and "" show nothing.
         match: the endpoint prefix, or prefixes, that make it the current
-            entry. Defaults to the endpoint. ``"admin."`` marks the entry
-            current on every screen of the admin blueprint.
+            entry. Defaults to the endpoint. A whole blueprint is its name
+            and a dot: ``"admin."`` marks the entry current on every screen
+            of the admin blueprint, while ``"admin"`` would also match
+            ``admin_tools.index``, so a prefix without a dot logs a warning.
 
     Raises:
         ValueError: on a malformed declaration (see the docs page).
@@ -232,10 +246,11 @@ def _item(key, label, endpoint, href, icon, section, order, roles, badge, match)
         )
     if match is None:
         match = (endpoint,) if endpoint else ()
-    elif isinstance(match, str):
-        match = (match,)
     else:
-        match = tuple(match)
+        match = (match,) if isinstance(match, str) else tuple(match)
+        for prefix in match:
+            if prefix and "." not in prefix:
+                _warn_dotless_match(key, prefix)
     return MenuItem(
         key=key,
         label=label,
@@ -275,6 +290,7 @@ def clear_menus() -> None:
     _sections.clear()
     _sections.update(_default_sections())
     _warned_sections.clear()
+    _warned_matches.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -361,10 +377,14 @@ def menu(section: str = "main") -> list:
     ``badge`` and ``section``. At most one entry of the whole sidebar is
     current: the one whose prefix is the longest start of the request's
     endpoint.
+
+    Outside a request nobody is signed in and nothing is current, and an
+    entry whose URL cannot be built there (no ``SERVER_NAME``) is left
+    out. Outside any app context the answer is empty.
     """
-    for entry in menu_sections():
-        if entry["key"] == section:
-            return entry["items"]
+    for resolved in menu_sections():
+        if resolved["key"] == section:
+            return resolved["items"]
     return []
 
 
@@ -379,7 +399,7 @@ def menu_sections() -> list:
 
 def user_menu() -> list:
     """The user menu entries the current account sees, in section order."""
-    return [item for entry in user_menu_sections() for item in entry["items"]]
+    return [entry for section in user_menu_sections() for entry in section["items"]]
 
 
 def user_menu_sections() -> list:
@@ -388,6 +408,9 @@ def user_menu_sections() -> list:
 
 
 def _resolved(name: str, registry: dict) -> list:
+    if not has_app_context():
+        # Nothing to read the product's table or build a URL with.
+        return []
     if not has_request_context():
         return _resolve(registry)
     cache = g.get(_CACHE_ATTR)
@@ -417,10 +440,12 @@ def _resolve(registry: dict) -> list:
             continue
         if not _audience_admits(section.audience, signed_in):
             continue
-        if not _visible(item, signed_in):
-            continue
+        # The URL first: an endpoint this product does not have is left out
+        # before any access policy is asked about it.
         url = _url(item)
         if url is None:
+            continue
+        if not _visible(item, signed_in):
             continue
         grouped.setdefault(section.key, []).append((item, url))
 
@@ -482,8 +507,13 @@ def _visible(item: MenuItem, signed_in: bool) -> bool:
     """Whether the account sees ``item``, once its section admits it."""
     from splent_framework.decorators.decorators import has_role
 
-    if item.roles is not None:
-        return has_role(*item.roles, endpoint=item.endpoint)
+    roles = item.roles
+    if roles is None and item.endpoint:
+        # No roles named: the screen's own, when role_required gates it, so
+        # the entry is never a door that answers 403.
+        roles = _screen_roles(item.endpoint)
+    if roles is not None:
+        return has_role(*roles, endpoint=item.endpoint)
     if not (signed_in and item.endpoint and _active_account()):
         # Everyone the section is for. Policies are only asked about a
         # signed-in, active account, as role_required asks them.
@@ -494,6 +524,13 @@ def _visible(item: MenuItem, signed_in: bool) -> bool:
     from splent_framework.decorators.decorators import _policy_decision
 
     return _policy_decision(item.endpoint, None) is not False
+
+
+def _screen_roles(endpoint: str) -> tuple | None:
+    """The roles role_required asks for on ``endpoint``'s view, or None."""
+    from splent_framework.decorators.decorators import required_roles
+
+    return required_roles(current_app.view_functions.get(endpoint))
 
 
 def _active_account() -> bool:
@@ -515,6 +552,11 @@ def _url(item: MenuItem) -> str | None:
         # endpoint needs arguments. The entry is left out, like an asset
         # whose route cannot be built.
         logger.debug("menu item %r: cannot build %r", item.key, item.endpoint)
+        return None
+    except RuntimeError:
+        # Outside a request, without SERVER_NAME, Flask builds no URL at
+        # all (an email rendered from a command).
+        logger.debug("menu item %r: no URL outside a request", item.key)
         return None
 
 
@@ -563,6 +605,20 @@ def _text(value) -> str:
 
         return gettext(value)
     return str(value)
+
+
+def _warn_dotless_match(key: str, prefix: str) -> None:
+    if prefix in _warned_matches:
+        return
+    _warned_matches.add(prefix)
+    logger.warning(
+        "menu item %r matches %r, which has no dot, so it is also current on "
+        "the screens of every blueprint whose name starts with it. A whole "
+        "blueprint is its name and a dot, like %r.",
+        key,
+        prefix,
+        f"{prefix}.",
+    )
 
 
 def _warn_unknown_section(item: MenuItem) -> None:
