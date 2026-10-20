@@ -17,6 +17,20 @@ def pass_or_abort(condition):
     return decorator
 
 
+def has_role(*roles) -> bool:
+    """Whether the signed-in account is active and its ``role`` is in ``roles``.
+
+    The question role_required asks, for the places that must not offer a
+    door it would refuse: a sidebar link or a button shown to an account the
+    page then answers with 403.
+    """
+    return bool(
+        getattr(current_user, "is_authenticated", False)
+        and getattr(current_user, "active", False)
+        and getattr(current_user, "role", None) in roles
+    )
+
+
 def role_required(*roles):
     """Require an authenticated, active user whose ``role`` is in ``roles``.
 
@@ -37,9 +51,7 @@ def role_required(*roles):
         @login_required
         @wraps(f)
         def wrapper(*args, **kwargs):
-            if not getattr(current_user, "active", False):
-                abort(403)
-            if getattr(current_user, "role", None) not in roles:
+            if not has_role(*roles):
                 abort(403)
             return f(*args, **kwargs)
 

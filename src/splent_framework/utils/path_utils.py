@@ -11,6 +11,30 @@ def is_splent_dev_mode():
     return os.getenv("SPLENT", "false").lower() in ("true", "1", "yes")
 
 
+def protected_uploads_dir() -> str:
+    """The product's directory for files the app serves behind an access check.
+
+    PROTECTED_UPLOADS_DIR, which the production compose mounts as a named
+    volume so its contents survive redeploys, and otherwise the app's
+    instance/protected_uploads. Resolve only: creating it here would let an
+    unmounted volume look like an empty directory, so writers create the
+    folder they write to.
+    """
+    from flask import current_app, has_app_context
+
+    configured = has_app_context() and current_app.config.get("PROTECTED_UPLOADS_DIR")
+    if configured:
+        return configured
+    if os.getenv("PROTECTED_UPLOADS_DIR"):
+        return os.environ["PROTECTED_UPLOADS_DIR"]
+    if has_app_context():
+        return os.path.join(current_app.instance_path, "protected_uploads")
+    raise RuntimeError(
+        "PROTECTED_UPLOADS_DIR is not set and there is no app to take the "
+        "instance folder from."
+    )
+
+
 class PathUtils:
     @staticmethod
     def get_working_dir():
