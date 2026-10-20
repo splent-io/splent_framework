@@ -5,15 +5,21 @@ Covers:
 - has_role answers the question role_required asks: signed in, active and
   with one of the roles
 - role_required lets the right account in and answers 403 to the rest
+- an access policy decides before the roles for the endpoints it covers
 """
 
 from types import SimpleNamespace
 
 import pytest
-from flask import Flask
+from flask import Blueprint, Flask
 from flask_login import LoginManager, login_user
 
-from splent_framework.decorators.decorators import has_role, role_required
+from splent_framework.decorators.decorators import (
+    clear_access_policies,
+    has_role,
+    register_access_policy,
+    role_required,
+)
 
 
 class _Account(SimpleNamespace):
@@ -86,3 +92,112 @@ class TestRoleRequired:
         client = app.test_client()
         client.get(f"/as/{account_id}")
         assert client.get("/admin").status_code == 403
+
+
+class TestAccessPolicy:
+    """A feature with finer rules decides for another feature's screens."""
+
+    @pytest.fixture
+    def app(self, app):
+        events = Blueprint("events", __name__)
+
+        @events.route("/events/admin")
+        @role_required("admin")
+        def admin_index():
+            return "events"
+
+        @events.route("/events/admin/<int:edition_id>")
+        @role_required("admin")
+        def admin_edit(edition_id):
+            return f"edition {edition_id}"
+
+        app.register_blueprint(events)
+        yield app
+        clear_access_policies()
+
+    @staticmethod
+    def _signed_in(app, account_id):
+        client = app.test_client()
+        client.get(f"/as/{account_id}")
+        return client
+
+    def test_without_a_policy_the_roles_decide(self, app):
+        assert self._signed_in(app, "2").get("/events/admin").status_code == 403
+        assert self._signed_in(app, "1").get("/events/admin").data == b"events"
+
+    def test_a_policy_lets_an_account_in(self, app):
+        register_access_policy("events.admin", lambda user, endpoint, args: True)
+
+        assert self._signed_in(app, "2").get("/events/admin").data == b"events"
+
+    def test_a_policy_refuses_an_admin(self, app):
+        register_access_policy("events.admin", lambda user, endpoint, args: False)
+
+        assert self._signed_in(app, "1").get("/events/admin").status_code == 403
+
+    def test_no_opinion_falls_back_to_the_roles(self, app):
+        register_access_policy("events.admin", lambda user, endpoint, args: None)
+
+        assert self._signed_in(app, "2").get("/events/admin").status_code == 403
+        assert self._signed_in(app, "1").get("/events/admin").data == b"events"
+
+    def test_the_policy_sees_the_user_endpoint_and_arguments(self, app):
+        seen = []
+
+        def policy(user, endpoint, args):
+            seen.append((user.id, endpoint, args))
+            return args.get("edition_id") == 7
+
+        register_access_policy("events.admin", policy)
+        client = self._signed_in(app, "2")
+
+        assert client.get("/events/admin/7").data == b"edition 7"
+        assert client.get("/events/admin/8").status_code == 403
+        assert seen[0] == (2, "events.admin_edit", {"edition_id": 7})
+
+    def test_the_longest_prefix_wins(self, app):
+        register_access_policy("events.", lambda user, endpoint, args: False)
+        register_access_policy("events.admin_edit", lambda user, endpoint, args: True)
+        client = self._signed_in(app, "2")
+
+        assert client.get("/events/admin/7").status_code == 200
+        assert client.get("/events/admin").status_code == 403
+
+    def test_other_screens_are_not_covered(self, app):
+        register_access_policy("events.admin", lambda user, endpoint, args: True)
+
+        assert self._signed_in(app, "2").get("/admin").status_code == 403
+
+    def test_a_policy_that_raises_refuses(self, app):
+        def broken(user, endpoint, args):
+            raise RuntimeError("boom")
+
+        register_access_policy("events.admin", broken)
+
+        assert self._signed_in(app, "1").get("/events/admin").status_code == 403
+
+    def test_a_policy_cannot_open_the_door_to_an_inactive_account(self, app):
+        register_access_policy("events.admin", lambda user, endpoint, args: True)
+
+        assert self._signed_in(app, "3").get("/events/admin").status_code == 403
+
+    def test_anonymous_visitors_still_go_to_the_login(self, app):
+        calls = []
+        register_access_policy(
+            "events.admin", lambda user, endpoint, args: calls.append(1) or True
+        )
+
+        response = app.test_client().get("/events/admin")
+
+        # No login view is set here, so login_required answers 401 itself.
+        assert response.status_code == 401
+        assert calls == []
+
+    def test_has_role_follows_the_policy_for_an_endpoint(self, app):
+        register_access_policy("events.admin", lambda user, endpoint, args: True)
+
+        with app.test_request_context():
+            login_user(ACCOUNTS["2"], force=True)
+            assert has_role("admin", endpoint="events.admin_index") is True
+            assert has_role("admin") is False
+            assert has_role("admin", endpoint="admin") is False
