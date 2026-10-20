@@ -24,6 +24,7 @@ Usage::
     reader.version        # str | None
     reader.uvl_config     # dict  ([tool.splent.uvl])
     reader.splent_config  # dict  ([tool.splent])
+    reader.layout_menu    # dict | None  ([tool.splent.layout.menu])
 """
 
 import logging
@@ -228,6 +229,21 @@ class PyprojectReader:
     def refinement_config(self) -> dict:
         """Contents of [tool.splent.refinement] — what this feature overrides."""
         return self.splent_config.get("refinement", {})
+
+    @property
+    def layout_config(self) -> dict:
+        """Contents of [tool.splent.layout] (base_template, hooks, menu)."""
+        layout = self.splent_config.get("layout", {})
+        return layout if isinstance(layout, dict) else {}
+
+    @property
+    def layout_menu(self) -> dict | None:
+        """Contents of [tool.splent.layout.menu], or None when it is absent.
+
+        Returned as written; ``splent_framework.nav.menu_registry.
+        parse_layout_menu`` checks and normalizes it.
+        """
+        return self.layout_config.get("menu")
 
     # ── helpers ───────────────────────────────────────────────────────────
 

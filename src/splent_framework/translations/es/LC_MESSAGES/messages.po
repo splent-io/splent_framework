@@ -31,3 +31,23 @@ msgstr "El cuerpo de la petición es demasiado grande."
 #: managers/error_handler_manager.py
 msgid "Sign in with an account that can open this screen."
 msgstr "Inicia sesión con una cuenta que pueda abrir esta pantalla."
+
+#: nav/menu_registry.py
+msgid "Menu"
+msgstr "Menú"
+
+#: nav/menu_registry.py
+msgid "Administration"
+msgstr "Administración"
+
+#: nav/menu_registry.py
+msgid "Developer"
+msgstr "Desarrollo"
+
+#: nav/menu_registry.py
+msgid "Account"
+msgstr "Cuenta"
+
+#: nav/menu_registry.py
+msgid "Get started"
+msgstr "Empezar"

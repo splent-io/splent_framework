@@ -31,3 +31,23 @@ msgstr ""
 #: managers/error_handler_manager.py
 msgid "Sign in with an account that can open this screen."
 msgstr ""
+
+#: nav/menu_registry.py
+msgid "Menu"
+msgstr ""
+
+#: nav/menu_registry.py
+msgid "Administration"
+msgstr ""
+
+#: nav/menu_registry.py
+msgid "Developer"
+msgstr ""
+
+#: nav/menu_registry.py
+msgid "Account"
+msgstr ""
+
+#: nav/menu_registry.py
+msgid "Get started"
+msgstr ""

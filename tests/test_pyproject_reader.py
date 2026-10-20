@@ -246,3 +246,49 @@ class TestSplentConfig:
     def test_splent_config_empty_when_absent(self, tmp_path):
         write_pyproject(tmp_path, '[project]\nname = "app"\n')
         assert PyprojectReader.for_product(str(tmp_path)).splent_config == {}
+
+
+# ---------------------------------------------------------------------------
+# Properties: [tool.splent.layout]
+# ---------------------------------------------------------------------------
+
+LAYOUT_PYPROJECT = """\
+[project]
+name = "my_app"
+
+[tool.splent.layout]
+base_template = "base_template.html"
+hooks = ["layout.scripts"]
+
+[tool.splent.layout.menu]
+hide = ["explore"]
+order = { datasets = 10 }
+"""
+
+
+class TestLayout:
+    def test_layout_config(self, tmp_path):
+        write_pyproject(tmp_path, LAYOUT_PYPROJECT)
+        layout = PyprojectReader.for_product(str(tmp_path)).layout_config
+        assert layout["base_template"] == "base_template.html"
+        assert layout["hooks"] == ["layout.scripts"]
+
+    def test_layout_menu_as_written(self, tmp_path):
+        write_pyproject(tmp_path, LAYOUT_PYPROJECT)
+        assert PyprojectReader.for_product(str(tmp_path)).layout_menu == {
+            "hide": ["explore"],
+            "order": {"datasets": 10},
+        }
+
+    def test_layout_menu_none_when_absent(self, tmp_path):
+        write_pyproject(
+            tmp_path, '[project]\nname = "app"\n\n[tool.splent.layout]\nhooks = []\n'
+        )
+        reader = PyprojectReader.for_product(str(tmp_path))
+        assert reader.layout_menu is None
+
+    def test_layout_empty_when_absent(self, tmp_path):
+        write_pyproject(tmp_path, '[project]\nname = "app"\n')
+        reader = PyprojectReader.for_product(str(tmp_path))
+        assert reader.layout_config == {}
+        assert reader.layout_menu is None

@@ -106,15 +106,16 @@ class FeatureManager:
             return
         self._registered = True
 
-        # The nav and asset registries are process-global; clear them before
-        # loading so the composed menu / injected assets reflect ONLY this
-        # product's installed features (no leakage when several products'
-        # create_app() run in one interpreter).
+        # The nav, menu and asset registries are process-global; clear them
+        # before loading so the composed menus / injected assets reflect ONLY
+        # this product's installed features (no leakage when several
+        # products' create_app() run in one interpreter).
         # The file access and search registries are cleared for a stronger
         # reason: a stale resolver left by another product would widen access
         # to protected files, or answer a search with another product's
         # material, rather than merely leak UI.
         from splent_framework.assets.asset_registry import clear_assets
+        from splent_framework.nav.menu_registry import clear_menus
         from splent_framework.nav.nav_registry import clear_nav_items
         from splent_framework.services.file_access import (
             clear_file_access_resolvers,
@@ -123,6 +124,7 @@ class FeatureManager:
         from splent_framework.settings.settings_schema import clear_settings_schemas
 
         clear_nav_items()
+        clear_menus()
         clear_assets()
         clear_settings_schemas()
         clear_file_access_resolvers()
@@ -132,6 +134,7 @@ class FeatureManager:
         product_dir = os.path.join(PathUtils.get_working_dir(), splent_app)
 
         features_raw = self._read_features(product_dir)
+        self._apply_layout_menu(product_dir)
         if not features_raw:
             logger.info("No features declared.")
             return
@@ -727,6 +730,38 @@ class FeatureManager:
             raise FeatureError(str(e)) from e
         except (RuntimeError, ValueError) as e:
             raise FeatureError(f"Failed to parse features: {e}") from e
+
+    def _apply_layout_menu(self, product_dir: str) -> None:
+        """Put the product's [tool.splent.layout.menu] in the app config.
+
+        The menu registry reads it from app.config["SPLENT_LAYOUT_MENU"] on
+        every render, so the shell hides and orders the entries the product
+        names. A product without the table leaves the config untouched. A
+        malformed table stops the boot with the reason, like a malformed
+        feature list: a hidden entry that shows anyway is found too late.
+        """
+        from splent_framework.nav.menu_registry import (
+            LAYOUT_MENU_CONFIG,
+            parse_layout_menu,
+        )
+
+        reader = PyprojectReader.for_product(product_dir)
+        raw = reader.layout_menu
+        if raw is None:
+            return
+        try:
+            value = parse_layout_menu(raw)
+        except ValueError as e:
+            raise FeatureError(
+                f"[tool.splent.layout.menu] in {reader.path}: {e}"
+            ) from e
+        self._app.config[LAYOUT_MENU_CONFIG] = value
+        trace = self._app.extensions.setdefault("splent_config_trace", {})
+        trace[LAYOUT_MENU_CONFIG] = {
+            "value": value,
+            "source": "product pyproject ([tool.splent.layout.menu])",
+            "action": "set",
+        }
 
     def _resolve_uvl_path(self, product_dir: str) -> str | None:
         """Return the absolute path to the UVL file, or None.

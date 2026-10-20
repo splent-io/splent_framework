@@ -334,6 +334,28 @@ class TestRegisterFeatures:
         assert "stale" not in file_access._resolvers
         assert get_registry().all_entries() == []
 
+    def test_menus_are_cleared_before_loading(self, ws, app):
+        from splent_framework.nav.menu_registry import (
+            get_menu_items,
+            get_menu_sections,
+            get_user_menu_items,
+            register_menu_item,
+            register_menu_section,
+            register_user_menu_item,
+        )
+
+        register_menu_item("stale", "Stale", href="/stale")
+        register_user_menu_item("stale", "Stale", href="/stale")
+        register_menu_section("stale", "Stale", 1)
+
+        ws.add_feature("base")
+        ws.write_product([ws.entry("base")])
+        FeatureManager(app, strict=False).register_features()
+
+        assert get_menu_items() == []
+        assert get_user_menu_items() == []
+        assert "stale" not in [s.key for s in get_menu_sections()]
+
     def test_register_features_runs_once(self, ws, app):
         ws.add_feature("base")
         ws.write_product([ws.entry("base")])
@@ -394,6 +416,75 @@ class TestMalformedDeclarations:
             f"{ws.name('base')}: contract.extensible.templates must be a list, got str"
             in str(exc_info.value)
         )
+
+
+# ---------------------------------------------------------------------------
+# [tool.splent.layout.menu]: the product hides and orders menu entries
+# ---------------------------------------------------------------------------
+
+
+class TestLayoutMenu:
+    def _write(self, ws, table: str):
+        ws.add_feature("base")
+        ws.write_product([ws.entry("base")])
+        path = ws.product / "pyproject.toml"
+        path.write_text(path.read_text() + "\n" + table)
+
+    def test_the_table_reaches_the_app_config(self, ws, app):
+        self._write(
+            ws,
+            "[tool.splent.layout.menu]\n"
+            'hide = ["explore", " zenodo "]\n'
+            "order = { datasets = 10 }\n",
+        )
+        FeatureManager(app, strict=False).register_features()
+        assert app.config["SPLENT_LAYOUT_MENU"] == {
+            "hide": ["explore", "zenodo"],
+            "order": {"datasets": 10},
+        }
+        trace = app.extensions["splent_config_trace"]["SPLENT_LAYOUT_MENU"]
+        assert trace["action"] == "set"
+        assert "[tool.splent.layout.menu]" in trace["source"]
+
+    def test_without_the_table_the_config_is_untouched(self, ws, app):
+        self._write(ws, '[tool.splent.layout]\nhooks = ["layout.scripts"]\n')
+        FeatureManager(app, strict=False).register_features()
+        assert "SPLENT_LAYOUT_MENU" not in app.config
+        assert "SPLENT_LAYOUT_MENU" not in app.extensions.get("splent_config_trace", {})
+
+    def test_the_table_wins_over_a_value_from_config_py(self, ws, app):
+        app.config["SPLENT_LAYOUT_MENU"] = {"hide": ["from_config"]}
+        self._write(ws, '[tool.splent.layout.menu]\nhide = ["from_pyproject"]\n')
+        FeatureManager(app, strict=False).register_features()
+        assert app.config["SPLENT_LAYOUT_MENU"]["hide"] == ["from_pyproject"]
+
+    def test_a_malformed_table_stops_the_boot(self, ws, app):
+        self._write(ws, '[tool.splent.layout.menu]\nhide = "explore"\n')
+        with pytest.raises(FeatureError) as exc_info:
+            FeatureManager(app, strict=False).register_features()
+        msg = str(exc_info.value)
+        assert "[tool.splent.layout.menu]" in msg
+        assert str(ws.product / "pyproject.toml") in msg
+        assert "hide must be a list" in msg
+
+    def test_unknown_keys_once_the_features_loaded(self, ws, app):
+        from splent_framework.nav.menu_registry import unknown_menu_keys
+
+        ws.add_feature(
+            "menus",
+            init_body=(
+                "from splent_framework.nav.menu_registry import register_menu_item; "
+                'register_menu_item("explore", "Explore", href="/explore")'
+            ),
+        )
+        ws.write_product([ws.entry("menus")])
+        path = ws.product / "pyproject.toml"
+        path.write_text(
+            path.read_text()
+            + '\n[tool.splent.layout.menu]\nhide = ["explore", "typo"]\n'
+        )
+        FeatureManager(app, strict=False).register_features()
+        assert unknown_menu_keys(app) == ["typo"]
 
 
 # ---------------------------------------------------------------------------

@@ -8,6 +8,12 @@ from splent_framework.hooks.template_hooks import (
 from splent_framework.i18n import localized
 from splent_framework.layout.shells import shell
 from splent_framework.managers.security_headers_manager import csp_nonce
+from splent_framework.nav.menu_registry import (
+    menu,
+    menu_sections,
+    user_menu,
+    user_menu_sections,
+)
 from splent_framework.settings.settings_schema import get_config, setting_value
 
 
@@ -47,6 +53,13 @@ class JinjaManager:
         # installed, degrading to nothing otherwise: {% if
         # has_endpoint('edition_staff.admin_edition') %}…{% endif %}.
         self.app.jinja_env.globals["has_endpoint"] = self._has_endpoint
+        # The application shell's menus, resolved for the account being
+        # served: the entries it may open, the current one marked, badges
+        # counted. Plain data, so the shell owns all of the markup.
+        self.app.jinja_env.globals["menu"] = menu
+        self.app.jinja_env.globals["menu_sections"] = menu_sections
+        self.app.jinja_env.globals["user_menu"] = user_menu
+        self.app.jinja_env.globals["user_menu_sections"] = user_menu_sections
         # The layout a page extends, by shell rather than by file name:
         # {% extends shell('app') %}. See layout/shells.py.
         self.app.jinja_env.globals["shell"] = shell
