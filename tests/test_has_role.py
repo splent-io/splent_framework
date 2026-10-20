@@ -5,7 +5,8 @@ Covers:
 - has_role answers the question role_required asks: signed in, active and
   with one of the roles
 - role_required lets the right account in and answers 403 to the rest
-- an access policy decides before the roles for the endpoints it covers
+- access policies decide before the roles for the endpoints they cover,
+  from the longest prefix to the shortest
 """
 
 from types import SimpleNamespace
@@ -201,3 +202,40 @@ class TestAccessPolicy:
             assert has_role("admin", endpoint="events.admin_index") is True
             assert has_role("admin") is False
             assert has_role("admin", endpoint="admin") is False
+
+    def test_a_policy_that_passes_leaves_it_to_a_shorter_one(self, app):
+        register_access_policy("events.", lambda user, endpoint, args: True)
+        register_access_policy("events.admin_edit", lambda user, endpoint, args: None)
+
+        assert self._signed_in(app, "2").get("/events/admin/7").status_code == 200
+
+    def test_when_every_policy_passes_the_roles_decide(self, app):
+        register_access_policy("events.", lambda user, endpoint, args: None)
+        register_access_policy("events.admin_edit", lambda user, endpoint, args: None)
+
+        assert self._signed_in(app, "2").get("/events/admin/7").status_code == 403
+        assert self._signed_in(app, "1").get("/events/admin/7").status_code == 200
+
+    @pytest.mark.parametrize("prefix", ["events", ".admin", ""])
+    def test_a_prefix_names_the_blueprint_and_a_dot(self, prefix):
+        with pytest.raises(ValueError):
+            register_access_policy(prefix, lambda user, endpoint, args: True)
+
+    def test_a_whole_blueprint_is_a_valid_prefix(self, app):
+        register_access_policy("events.", lambda user, endpoint, args: True)
+
+        assert self._signed_in(app, "2").get("/events/admin").data == b"events"
+
+    def test_replacing_a_policy_is_said_out_loud(self, app, caplog):
+        def first(user, endpoint, args):
+            return None
+
+        def second(user, endpoint, args):
+            return None
+
+        register_access_policy("events.admin", first)
+        register_access_policy("events.admin", first)
+        assert "replaced" not in caplog.text
+
+        register_access_policy("events.admin", second)
+        assert "replaced" in caplog.text

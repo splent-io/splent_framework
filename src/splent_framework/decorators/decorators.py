@@ -1,14 +1,17 @@
+import logging
 from functools import wraps
 
 from flask import abort, current_app, request
 from flask_login import current_user, login_required
+
+logger = logging.getLogger(__name__)
 
 # Finer rules a feature brings for screens another feature gates by role.
 # edition_staff lets the staff of an edition into the events and editions
 # admin although their account role is plain "user", while every other panel
 # screen keeps refusing them. Keyed by endpoint prefix; populated once at
 # startup (init_feature) and read-only while serving, like the template hook
-# registry. Registering the same prefix again overrides.
+# registry, so it is shared by every app the process builds.
 _policies: dict[str, object] = {}
 
 
@@ -16,15 +19,35 @@ def register_access_policy(endpoint_prefix: str, policy) -> None:
     """Let ``policy`` decide who may open the endpoints under ``endpoint_prefix``.
 
     ``policy(user, endpoint, view_args)`` answers True to let the account in,
-    False to refuse it, or None to leave the decision to the roles the screen
-    asks for. It is asked only about an account that is signed in and active,
-    by role_required and by has_role when given an endpoint. The longest
-    matching prefix wins, and a policy that raises refuses.
+    False to refuse it, or None to pass. It is asked only about an account
+    that is signed in and active, by role_required and by has_role when given
+    an endpoint. Policies are asked from the longest matching prefix to the
+    shortest, the first one that does not pass decides, and when all pass the
+    roles the screen asks for decide. A policy that raises refuses.
+
+    The prefix starts with the blueprint's name and a dot, so it never covers
+    another blueprint whose name merely starts the same way.
 
     Usage, from the feature's init_feature::
 
         register_access_policy("events.admin", staff_of_some_edition)
     """
+    blueprint, dot, _ = endpoint_prefix.partition(".")
+    if not blueprint or not dot:
+        raise ValueError(
+            f"access policy prefix {endpoint_prefix!r} must start with the "
+            "blueprint's name and a dot, for example 'events.admin'"
+        )
+    previous = _policies.get(endpoint_prefix)
+    if previous is not None and previous is not policy:
+        # Two features deciding the same screens: the later one wins, which
+        # may open or close more than either meant, so it is said out loud.
+        logger.warning(
+            "access policy for %r replaced: %r takes the place of %r",
+            endpoint_prefix,
+            policy,
+            previous,
+        )
     _policies[endpoint_prefix] = policy
 
 
@@ -34,21 +57,24 @@ def clear_access_policies() -> None:
 
 
 def _policy_decision(endpoint: str, view_args) -> bool | None:
-    """What the policy covering ``endpoint`` says, or None when none covers it."""
-    matches = [prefix for prefix in _policies if endpoint.startswith(prefix)]
-    if not matches:
-        return None
-    prefix = max(matches, key=len)
-    try:
-        decision = _policies[prefix](
-            current_user._get_current_object(), endpoint, dict(view_args or {})
-        )
-    except Exception:
-        current_app.logger.exception(
-            "access policy for %r failed; refusing %s", prefix, endpoint
-        )
-        return False
-    return None if decision is None else bool(decision)
+    """What the policies covering ``endpoint`` say, or None when all pass."""
+    matches = sorted(
+        (prefix for prefix in _policies if endpoint.startswith(prefix)),
+        key=len,
+        reverse=True,
+    )
+    user = current_user._get_current_object()
+    for prefix in matches:
+        try:
+            decision = _policies[prefix](user, endpoint, dict(view_args or {}))
+        except Exception:
+            current_app.logger.exception(
+                "access policy for %r failed; refusing %s", prefix, endpoint
+            )
+            return False
+        if decision is not None:
+            return bool(decision)
+    return None
 
 
 def pass_or_abort(condition):
