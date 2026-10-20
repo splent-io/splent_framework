@@ -7,6 +7,12 @@ from flask_login import current_user, login_required
 
 logger = logging.getLogger(__name__)
 
+#: The attribute role_required puts on the view it returns: the roles the
+#: screen asks for. The menu registry reads it through required_roles(), so
+#: an entry that names no roles still keeps out the accounts its screen
+#: would answer with 403.
+REQUIRED_ROLES_ATTR = "splent_required_roles"
+
 # Finer rules a feature brings for screens another feature gates by role.
 # edition_staff lets the staff of an edition into the events and editions
 # admin although their account role is plain "user", while every other panel
@@ -137,7 +143,9 @@ def role_required(*roles):
     decorator. Deny by default: a user without a ``role`` attribute (older auth
     versions) or with a role outside ``roles`` gets 403. An access policy
     registered for the endpoint decides before the roles do (see
-    register_access_policy).
+    register_access_policy). The view it returns carries the roles, which
+    :func:`required_roles` reads, so a menu entry for the screen hides
+    itself from the accounts it would refuse.
 
     Usage::
 
@@ -148,7 +156,6 @@ def role_required(*roles):
     """
 
     def decorator(f):
-        @login_required
         @wraps(f)
         def wrapper(*args, **kwargs):
             if not has_role(
@@ -157,6 +164,21 @@ def role_required(*roles):
                 abort(403)
             return f(*args, **kwargs)
 
-        return wrapper
+        guarded = login_required(wrapper)
+        # Read by required_roles(). A decorator written with functools.wraps
+        # on top of this one copies it along with the name.
+        setattr(guarded, REQUIRED_ROLES_ATTR, roles)
+        return guarded
 
     return decorator
+
+
+def required_roles(view) -> tuple | None:
+    """The roles ``view`` asks for through role_required, or None.
+
+    None means the view is not gated by role_required (it may still need a
+    signed-in account). An empty tuple is ``role_required()`` with no roles,
+    a screen nobody opens unless an access policy lets the account in.
+    """
+    roles = getattr(view, REQUIRED_ROLES_ATTR, None)
+    return None if roles is None else tuple(roles)

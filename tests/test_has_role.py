@@ -4,11 +4,13 @@ Tests for splent_framework.decorators.decorators.has_role and role_required
 Covers:
 - has_role answers the question role_required asks: signed in, active and
   with one of the roles
-- role_required lets the right account in and answers 403 to the rest
+- role_required lets the right account in and answers 403 to the rest,
+  and leaves its roles on the view for required_roles to read
 - access policies decide before the roles for the endpoints they cover,
   from the longest prefix to the shortest
 """
 
+from functools import wraps
 from types import SimpleNamespace
 
 import pytest
@@ -21,6 +23,7 @@ from splent_framework.decorators.decorators import (
     has_role,
     isolated_access_policies,
     register_access_policy,
+    required_roles,
     role_required,
 )
 
@@ -95,6 +98,35 @@ class TestRoleRequired:
         client = app.test_client()
         client.get(f"/as/{account_id}")
         assert client.get("/admin").status_code == 403
+
+
+class TestRequiredRoles:
+    """What a menu entry reads to hide a door its screen would refuse."""
+
+    def test_the_view_carries_the_roles_it_asks_for(self, app):
+        assert required_roles(app.view_functions["admin"]) == ("admin",)
+        assert required_roles(role_required("staff", "admin")(lambda: "")) == (
+            "staff",
+            "admin",
+        )
+
+    def test_no_roles_is_an_empty_tuple(self):
+        assert required_roles(role_required()(lambda: "")) == ()
+
+    def test_a_view_without_role_required_has_none(self, app):
+        assert required_roles(app.view_functions["sign_in"]) is None
+        assert required_roles(None) is None
+
+    def test_a_decorator_written_with_wraps_keeps_them(self):
+        def audited(view):
+            @wraps(view)
+            def wrapper(*args, **kwargs):
+                return view(*args, **kwargs)
+
+            return wrapper
+
+        view = audited(role_required("admin")(lambda: ""))
+        assert required_roles(view) == ("admin",)
 
 
 class TestAccessPolicy:
