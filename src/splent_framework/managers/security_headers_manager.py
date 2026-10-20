@@ -60,6 +60,12 @@ The policy, applied after every request:
     it sends, asking the same function from this hook, and a tag that
     carries the nonce now is allowed then without being touched again.
 
+    Once a directive carries a nonce, browsers ignore ``'unsafe-inline'``
+    in it, so every inline script or style without the nonce stops
+    running. That version will therefore add the nonce only to a policy
+    that asks for it, and never to one that relies on ``'unsafe-inline'``,
+    which keeps working as written.
+
 A header that a view or a feature already set is kept as it is, so an
 endpoint meant to be embedded elsewhere sets its own X-Frame-Options or
 frame-ancestors. ``SPLENT_SECURITY_HEADERS=false`` turns the whole policy
