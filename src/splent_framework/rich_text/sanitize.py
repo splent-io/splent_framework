@@ -104,7 +104,8 @@ ALLOWED_ATTRIBUTE_VALUES = {"a": {"target": {"_blank"}}}
 
 # Absolute addresses must use one of these. Relative ones (/media/1.png,
 # #top, page.html) pass, because a body points at its own site that way.
-# javascript:, data:, vbscript: and every other scheme lose the attribute.
+# javascript:, data:, vbscript: and every other scheme lose the attribute,
+# tel:, ftp: and the rest of nh3's own default list among them.
 ALLOWED_URL_SCHEMES = frozenset({"http", "https", "mailto"})
 
 # Written on every link, replacing whatever rel the body had, so a stored

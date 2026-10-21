@@ -143,6 +143,28 @@ class TestWhatItTakesAway:
         assert "href" not in link
 
     @pytest.mark.parametrize(
+        "href",
+        [
+            "tel:+34954000000",
+            "ftp://ftp.example.org/file.txt",
+            "sms:+34600000000",
+            "irc://irc.example.org/channel",
+            "xmpp:someone@example.org",
+        ],
+    )
+    def test_a_link_with_a_scheme_outside_the_list_loses_its_href(self, href):
+        """nh3's own default list takes every one of these, so this is what
+        passing ALLOWED_URL_SCHEMES changes."""
+        (link,) = _tags(sanitize_html(f'<a href="{href}">x</a>'), "a")
+        assert "href" not in link
+
+    def test_an_image_over_ftp_loses_its_src(self):
+        (image,) = _tags(
+            sanitize_html('<img src="ftp://ftp.example.org/a.png" alt="a">'), "img"
+        )
+        assert "src" not in image
+
+    @pytest.mark.parametrize(
         "src",
         [
             "javascript:alert(1)",
