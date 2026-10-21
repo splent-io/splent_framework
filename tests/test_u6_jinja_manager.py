@@ -25,6 +25,7 @@ from splent_framework.nav.menu_registry import (
     user_menu,
     user_menu_sections,
 )
+from splent_framework.rich_text import sanitize_html
 from splent_framework.settings.settings_schema import get_config, setting_value
 
 DOCUMENTED_GLOBALS = {
@@ -112,6 +113,47 @@ class TestGlobals:
         with app.test_request_context():
             out = render_template_string("{{ render_template_hooks('layout.footer') }}")
         assert out == "<b>foot</b>"
+
+
+class TestFilters:
+    """rich_text, the filter every template showing stored HTML uses
+    instead of | safe."""
+
+    def test_rich_text_is_registered(self, app):
+        JinjaManager(app)
+        assert app.jinja_env.filters.get("rich_text") is sanitize_html
+
+    def test_rich_text_cleans_a_stored_body_in_a_template(self, app):
+        JinjaManager(app)
+        body = (
+            '<p onclick="alert(1)" style="color:red">Hola <strong>mundo</strong>'
+            '</p><script>alert(1)</script><iframe src="https://e.org"></iframe>'
+            '<a href="javascript:alert(1)">x</a>'
+        )
+        with app.test_request_context():
+            out = render_template_string(
+                '<div class="prose">{{ body | rich_text }}</div>', body=body
+            )
+        assert out == (
+            '<div class="prose"><p>Hola <strong>mundo</strong></p>'
+            '<a rel="noopener noreferrer">x</a></div>'
+        )
+
+    def test_rich_text_output_is_not_escaped_again(self, app):
+        """Autoescaping is on for render_template_string, so markup that
+        came out as text would show its tags on the page."""
+        JinjaManager(app)
+        with app.test_request_context():
+            out = render_template_string("{{ body | rich_text }}", body="<p>a</p>")
+        assert out == "<p>a</p>"
+
+    def test_rich_text_renders_a_missing_body_as_nothing(self, app):
+        JinjaManager(app)
+        with app.test_request_context():
+            out = render_template_string(
+                "[{{ none | rich_text }}][{{ missing | rich_text }}]", none=None
+            )
+        assert out == "[][]"
 
 
 class TestContext:

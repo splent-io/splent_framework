@@ -14,6 +14,7 @@ from splent_framework.nav.menu_registry import (
     user_menu,
     user_menu_sections,
 )
+from splent_framework.rich_text import sanitize_html
 from splent_framework.settings.settings_schema import get_config, setting_value
 
 
@@ -23,6 +24,7 @@ class JinjaManager:
         self.context = context or {}
         self._register_context_processor()
         self._register_globals()
+        self._register_filters()
 
     def _register_context_processor(self):
         @self.app.context_processor
@@ -66,6 +68,13 @@ class JinjaManager:
         # The request's Content-Security-Policy nonce, for the tags a
         # template owns: <script nonce="{{ csp_nonce() }}">.
         self.app.jinja_env.globals["csp_nonce"] = csp_nonce
+
+    def _register_filters(self):
+        # HTML a feature stored, cut down to the rich text allowlist:
+        # {{ event.description | rich_text }}. A stored value is never
+        # rendered with | safe, which runs whatever it contains. The list
+        # and the reasons for it are in rich_text/sanitize.py.
+        self.app.jinja_env.filters["rich_text"] = sanitize_html
 
     def _has_endpoint(self, name: str) -> bool:
         return name in self.app.view_functions
