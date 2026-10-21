@@ -137,10 +137,10 @@ DROPPED_WITH_CONTENT = frozenset({"script", "style", "iframe", "noscript", "temp
 # as a comma separated string.
 EMBED_HOSTS_SETTING = "RICH_TEXT_EMBED_HOSTS"
 
-# A listed host must be written exactly as the address writes it, so
-# "www.youtube.com" and "youtube.com" are two entries. Subdomains are not
-# included, because a provider that gives every account its own subdomain
-# (a blog host, a page host) would let anyone with an account in.
+# A listed host is the whole host an address writes, compared in any
+# case, so "www.youtube.com" and "youtube.com" are two entries. Subdomains
+# are not included, because a provider that gives every account its own
+# subdomain (a blog host, a page host) would let anyone with an account in.
 
 # What a kept iframe keeps, in the order it is written back. title names
 # the frame for a screen reader. allowfullscreen is how players written
