@@ -51,7 +51,7 @@ def register_asset(
     registers one stylesheet for each shell in two calls gets what it meant.
     """
     if shell not in ASSET_SHELLS:
-        # Before 1.21 an unknown keyword went to url_for, so shell="app"
+        # Before 1.20 an unknown keyword went to url_for, so shell="app"
         # rendered a panel stylesheet on the public site with ?shell=app in
         # its URL. A typo here must stop the boot instead.
         raise ValueError(
