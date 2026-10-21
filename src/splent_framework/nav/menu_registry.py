@@ -77,6 +77,10 @@ _warned_sections: set = set()
 # match prefixes already reported for having no dot, once per app as well.
 _warned_matches: set = set()
 
+# Keys of entries for visitors who are not signed in whose screen is gated
+# by role_required, reported once per app because they are never shown.
+_warned_gated: set = set()
+
 
 @dataclass(frozen=True)
 class MenuSection:
@@ -291,6 +295,7 @@ def clear_menus() -> None:
     _sections.update(_default_sections())
     _warned_sections.clear()
     _warned_matches.clear()
+    _warned_gated.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -440,6 +445,9 @@ def _resolve(registry: dict) -> list:
         if section is None:
             _warn_unknown_section(item)
             continue
+        if section.audience == ANONYMOUS:
+            # Whoever is served, so a developer who is signed in hears it.
+            _warn_gated_anonymous_entry(item)
         if not _audience_admits(section.audience, signed_in):
             continue
         # The URL first: an endpoint this product does not have is left out
@@ -620,6 +628,31 @@ def _warn_dotless_match(key: str, prefix: str) -> None:
         key,
         prefix,
         f"{prefix}.",
+    )
+
+
+def _warn_gated_anonymous_entry(item: MenuItem) -> None:
+    """Say once that an entry for visitors points at a screen gated by role.
+
+    A visitor who is not signed in has no role, so the entry takes the
+    screen's roles and is never shown. Registration cannot refuse it the
+    way it refuses roles on such an entry, because a feature may declare
+    its entries before the screen's view is registered.
+    """
+    if item.roles is not None or not item.endpoint or item.key in _warned_gated:
+        return
+    roles = _screen_roles(item.endpoint)
+    if roles is None:
+        return
+    _warned_gated.add(item.key)
+    logger.warning(
+        "menu item %r is in the %r section, for visitors who are not signed "
+        "in, and opens %r, which role_required gates, so it is never shown. "
+        "Point it at a screen visitors can open, or move it to a section for "
+        "signed-in accounts.",
+        item.key,
+        item.section,
+        item.endpoint,
     )
 
 

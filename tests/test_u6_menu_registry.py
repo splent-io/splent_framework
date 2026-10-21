@@ -5,7 +5,9 @@ Covers:
   audiences, clear_menus restores the defaults
 - who sees an entry: the section's audience, the roles, an access policy
   covering the endpoint, an inactive account
-- an entry without roles takes the roles role_required gives its screen
+- an entry without roles takes the roles role_required gives its screen,
+  and one for visitors who are not signed in on such a screen is warned
+  about once
 - the URL is built first, so no policy is asked about a missing endpoint,
   and outside a request the menus answer without raising
 - the current entry: the longest endpoint prefix of the whole menu wins,
@@ -426,6 +428,75 @@ class TestTheRolesOfTheScreen:
             assert menu() == []
         with serving(app, account="staff"):
             assert keys(menu()) == ["stacked"]
+
+    @staticmethod
+    def _gated_warnings(caplog):
+        return sorted(
+            record.args[0]
+            for record in caplog.records
+            if "role_required gates" in record.getMessage()
+        )
+
+    def test_an_entry_for_visitors_on_a_gated_screen_is_said_once_per_key(
+        self, app, caplog
+    ):
+        register_menu_item(
+            "secrets", "Secrets", endpoint="panel.secrets", section="anonymous"
+        )
+        register_user_menu_item(
+            "reviews", "Reviews", endpoint="panel.reviews", section="anonymous"
+        )
+        register_menu_item("start", "Start", endpoint="auth.login", section="anonymous")
+        with caplog.at_level(logging.WARNING, logger=menu_registry.__name__):
+            # A signed-in account is told too, though it never sees the section.
+            with serving(app, account="admin"):
+                assert menu("anonymous") == []
+                assert user_menu() == []
+            assert self._gated_warnings(caplog) == ["reviews", "secrets"]
+            for _ in range(2):
+                with serving(app):
+                    assert keys(menu("anonymous")) == ["start"]
+                    assert user_menu() == []
+        assert self._gated_warnings(caplog) == ["reviews", "secrets"]
+
+    def test_a_section_for_visitors_a_feature_adds_is_checked_too(self, app, caplog):
+        register_menu_section("visitors", "Visitors", 600, audience="anonymous")
+        register_menu_item(
+            "secrets", "Secrets", endpoint="panel.secrets", section="visitors"
+        )
+        with caplog.at_level(logging.WARNING, logger=menu_registry.__name__):
+            with serving(app):
+                assert menu("visitors") == []
+        assert self._gated_warnings(caplog) == ["secrets"]
+
+    def test_entries_visitors_can_open_are_quiet(self, app, caplog):
+        register_menu_item("start", "Start", endpoint="auth.login", section="anonymous")
+        register_menu_item("docs", "Docs", href="/docs", section="anonymous")
+        register_menu_item(
+            "missing", "Missing", endpoint="nowhere.index", section="anonymous"
+        )
+        register_menu_item(
+            "hidden", "Hidden", endpoint="panel.secrets", section="anonymous"
+        )
+        # A gated screen in a section for signed-in accounts is the usual case.
+        register_menu_item("secrets", "Secrets", endpoint="panel.secrets")
+        app.config["SPLENT_LAYOUT_MENU"] = {"hide": ["hidden"]}
+        with caplog.at_level(logging.WARNING, logger=menu_registry.__name__):
+            for account in (None, "admin"):
+                with serving(app, account=account):
+                    menu_sections()
+        assert self._gated_warnings(caplog) == []
+
+    def test_clear_menus_lets_it_be_said_again(self, app, caplog):
+        with caplog.at_level(logging.WARNING, logger=menu_registry.__name__):
+            for _ in range(2):
+                clear_menus()
+                register_menu_item(
+                    "secrets", "Secrets", endpoint="panel.secrets", section="anonymous"
+                )
+                with serving(app):
+                    menu_sections()
+        assert self._gated_warnings(caplog) == ["secrets", "secrets"]
 
     def test_roles_the_entry_names_win_over_the_screens(self, app):
         register_menu_item(
