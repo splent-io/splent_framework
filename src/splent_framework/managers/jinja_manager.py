@@ -14,7 +14,7 @@ from splent_framework.nav.menu_registry import (
     user_menu,
     user_menu_sections,
 )
-from splent_framework.rich_text import sanitize_html
+from splent_framework.rich_text import safe_url, sanitize_html
 from splent_framework.settings.settings_schema import get_config, setting_value
 
 
@@ -75,6 +75,10 @@ class JinjaManager:
         # rendered with | safe, which runs whatever it contains. The list
         # and the reasons for it are in rich_text/sanitize.py.
         self.app.jinja_env.filters["rich_text"] = sanitize_html
+        # A stored address in href or src: {{ event.link | safe_url }}
+        # gives "" for javascript:, data: and any scheme but http, https
+        # and mailto, so a bad link points nowhere instead of running.
+        self.app.jinja_env.filters["safe_url"] = safe_url
 
     def _has_endpoint(self, name: str) -> bool:
         return name in self.app.view_functions

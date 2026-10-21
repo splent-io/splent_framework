@@ -21,6 +21,8 @@ from splent_framework.rich_text import (
     EMBED_HOSTS_SETTING,
     LINK_REL,
     sanitize_html,
+    is_safe_url,
+    safe_url,
 )
 from splent_framework.rich_text import sanitize
 
@@ -621,3 +623,50 @@ class TestEmbedHostsSetting:
         body = f'<iframe src="{VIDEO}"></iframe>'
         assert sanitize_html(body, embed_hosts=[]) == ""
         assert sanitize_html(body, embed_hosts="") == ""
+
+
+class TestSafeUrl:
+    """is_safe_url and safe_url, for stored addresses in href or src."""
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://example.org",
+            "http://example.org/x",
+            "mailto:a@example.org",
+            "/relative/path",
+            "relative/path",
+            "#anchor",
+            "?q=1",
+            "//example.org/protocol-relative",
+            "HTTPS://EXAMPLE.ORG",
+            "",
+            None,
+        ],
+    )
+    def test_kept(self, url):
+        assert is_safe_url(url) is True
+        assert safe_url(url) == ("" if url is None else url)
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "javascript:alert(1)",
+            "JAVASCRIPT:alert(1)",
+            "  javascript:alert(1)",
+            "\x00javascript:alert(1)",
+            "java\nscript:alert(1)",
+            "java\tscript:alert(1)",
+            "vbscript:msgbox(1)",
+            "data:text/html;base64,PHNjcmlwdD4=",
+            "tel:+34000000000",
+            "ftp://example.org/file",
+            "file:///etc/passwd",
+        ],
+    )
+    def test_refused(self, url):
+        assert is_safe_url(url) is False
+        assert safe_url(url) == ""
+
+    def test_the_result_is_text_the_template_escapes(self):
+        assert not isinstance(safe_url('https://e.org/"><b>'), Markup)

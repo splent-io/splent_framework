@@ -199,6 +199,35 @@ def _scheme(url: str) -> str | None:
     return match.group(1).lower() if match else None
 
 
+def is_safe_url(value) -> bool:
+    """Whether a stored address may go into an ``href`` or ``src``.
+
+    True for http, https and mailto, and for an address with no scheme, a
+    path on the site itself. False for anything else, javascript: and
+    data: included, read the way a browser reads the scheme (control
+    characters and spaces at the ends dropped, tabs and newlines inside
+    removed, any case). Forms that store a link use it to refuse a bad one.
+    """
+    if value is None:
+        return True
+    scheme = _scheme(str(value))
+    return scheme is None or scheme in ALLOWED_URL_SCHEMES
+
+
+def safe_url(value) -> str:
+    """``value`` when it is a safe address for a link, otherwise "".
+
+    The ``safe_url`` filter: ``<a href="{{ event.link | safe_url }}">``. A
+    stored link written before its form checked it, or by a hand-made
+    request, then points nowhere instead of running script when clicked.
+    The result is a plain string, so the template still escapes it.
+    """
+    if value is None:
+        return ""
+    text = str(value)
+    return text if is_safe_url(text) else ""
+
+
 def _embeddable(url: str, hosts: frozenset) -> bool:
     """Whether an iframe may load ``url``, an https address on a listed host."""
     match = _EMBED_URL.match(url)

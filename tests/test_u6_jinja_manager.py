@@ -25,7 +25,7 @@ from splent_framework.nav.menu_registry import (
     user_menu,
     user_menu_sections,
 )
-from splent_framework.rich_text import sanitize_html
+from splent_framework.rich_text import safe_url, sanitize_html
 from splent_framework.settings.settings_schema import get_config, setting_value
 
 DOCUMENTED_GLOBALS = {
@@ -197,3 +197,28 @@ class TestContext:
     def test_no_base_context_is_an_empty_one(self, app):
         manager = JinjaManager(app)
         assert manager.context == {}
+
+    def test_safe_url_is_registered(self, app):
+        JinjaManager(app)
+        assert app.jinja_env.filters.get("safe_url") is safe_url
+
+    @pytest.mark.parametrize(
+        "link, expected",
+        [
+            ("https://example.org/a?b=1&c=2", "https://example.org/a?b=1&amp;c=2"),
+            ("/events/2026", "/events/2026"),
+            ("mailto:info@example.org", "mailto:info@example.org"),
+            ("javascript:alert(1)", ""),
+            (" JaVaScRiPt:alert(1)", ""),
+            ("java\tscript:alert(1)", ""),
+            ("data:text/html,<script>alert(1)</script>", ""),
+            (None, ""),
+        ],
+    )
+    def test_safe_url_in_an_href(self, app, link, expected):
+        JinjaManager(app)
+        with app.test_request_context():
+            out = render_template_string(
+                '<a href="{{ link | safe_url }}">x</a>', link=link
+            )
+        assert out == f'<a href="{expected}">x</a>'

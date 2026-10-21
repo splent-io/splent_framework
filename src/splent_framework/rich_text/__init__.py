@@ -12,6 +12,10 @@ and Python code that needs the same result calls the function behind it::
     html = sanitize_html(event.description)
 
 Never ``| safe`` on a stored value. It runs whatever the value contains.
+A stored address goes into ``href`` or ``src`` through the ``safe_url``
+filter, which turns anything but http, https, mailto or a site path into
+an empty string, and a form that stores one checks it with
+``is_safe_url``.
 The filter's output is markup, so it goes where elements go, never inside
 an attribute or in textarea, script, style or noscript.
 
@@ -39,6 +43,8 @@ from splent_framework.rich_text.sanitize import (
     EMBED_PERMISSIONS,
     LINK_REL,
     MAX_PASSES,
+    is_safe_url,
+    safe_url,
     sanitize_html,
 )
 
@@ -54,5 +60,7 @@ __all__ = [
     "EMBED_PERMISSIONS",
     "LINK_REL",
     "MAX_PASSES",
+    "is_safe_url",
+    "safe_url",
     "sanitize_html",
 ]
