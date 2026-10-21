@@ -5,7 +5,8 @@ Covers:
 - has_role answers the question role_required asks: signed in, active and
   with one of the roles
 - role_required lets the right account in and answers 403 to the rest,
-  and leaves its roles on the view for required_roles to read
+  and leaves its roles on the view for required_roles to read, only the
+  ones both gates accept when two are stacked
 - access policies decide before the roles for the endpoints they cover,
   from the longest prefix to the shortest
 """
@@ -127,6 +128,33 @@ class TestRequiredRoles:
 
         view = audited(role_required("admin")(lambda: ""))
         assert required_roles(view) == ("admin",)
+
+    def test_stacked_gates_carry_the_roles_both_accept(self):
+        view = role_required("admin", "staff")(
+            role_required("staff", "user")(lambda: "")
+        )
+        assert required_roles(view) == ("staff",)
+
+    def test_stacked_gates_with_no_role_in_common_carry_none(self):
+        view = role_required("admin")(role_required("user")(lambda: ""))
+        assert required_roles(view) == ()
+
+    def test_stacked_gates_carry_the_roles_they_let_in(self, app):
+        @app.route("/members")
+        @role_required("admin", "user")
+        @role_required("user")
+        def members():
+            return "members"
+
+        roles = required_roles(app.view_functions["members"])
+        assert roles == ("user",)
+        for account_id, account in ACCOUNTS.items():
+            client = app.test_client()
+            client.get(f"/as/{account_id}")
+            let_in = client.get("/members").status_code == 200
+            with app.test_request_context():
+                login_user(account, force=True)
+                assert has_role(*roles) is let_in, account_id
 
 
 class TestAccessPolicy:

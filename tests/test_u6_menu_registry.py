@@ -117,6 +117,9 @@ def app():
         "reviews": role_required("admin", "staff"),
         "secrets": role_required("admin"),
         "sealed": role_required(),
+        "stacked": lambda view: role_required("admin", "staff")(
+            role_required("staff")(view)
+        ),
     }
     for endpoint, guard in gated.items():
         panel.add_url_rule(f"/panel/{endpoint}", endpoint, guard(_view(endpoint)))
@@ -416,6 +419,13 @@ class TestTheRolesOfTheScreen:
         register_menu_item("secrets", "Secrets", endpoint="panel.secrets")
         with serving(app, account="admin"):
             assert menu() == []
+
+    def test_stacked_gates_show_it_to_the_roles_both_let_in(self, app):
+        register_menu_item("stacked", "Stacked", endpoint="panel.stacked")
+        with serving(app, account="admin"):
+            assert menu() == []
+        with serving(app, account="staff"):
+            assert keys(menu()) == ["stacked"]
 
     def test_roles_the_entry_names_win_over_the_screens(self, app):
         register_menu_item(

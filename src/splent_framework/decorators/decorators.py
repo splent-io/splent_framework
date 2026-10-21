@@ -145,7 +145,8 @@ def role_required(*roles):
     registered for the endpoint decides before the roles do (see
     register_access_policy). The view it returns carries the roles, which
     :func:`required_roles` reads, so a menu entry for the screen hides
-    itself from the accounts it would refuse.
+    itself from the accounts it would refuse. Stacked on another
+    role_required, it carries only the roles both of them accept.
 
     Usage::
 
@@ -166,8 +167,15 @@ def role_required(*roles):
 
         guarded = login_required(wrapper)
         # Read by required_roles(). A decorator written with functools.wraps
-        # on top of this one copies it along with the name.
-        setattr(guarded, REQUIRED_ROLES_ATTR, roles)
+        # on top of this one copies it along with the name. Stacked on
+        # another role_required, both gates ask and only the roles they
+        # share get through, so those are the ones the view carries.
+        inner = getattr(f, REQUIRED_ROLES_ATTR, None)
+        if inner is not None:
+            kept = tuple(role for role in roles if role in inner)
+        else:
+            kept = roles
+        setattr(guarded, REQUIRED_ROLES_ATTR, kept)
         return guarded
 
     return decorator
