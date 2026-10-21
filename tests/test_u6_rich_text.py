@@ -10,15 +10,26 @@ comes back character for character.
 from html.parser import HTMLParser
 
 import pytest
+from flask import Flask
 from markupsafe import Markup
 
 from splent_framework.rich_text import (
     ALLOWED_TAGS,
     DROPPED_WITH_CONTENT,
+    EMBED_ATTRIBUTES,
+    EMBED_FORCED_ATTRIBUTES,
+    EMBED_HOSTS_SETTING,
     LINK_REL,
     sanitize_html,
 )
 from splent_framework.rich_text import sanitize
+
+
+@pytest.fixture(autouse=True)
+def _no_embed_hosts_in_the_environment(monkeypatch):
+    """The container running the suite may set the variable for a product,
+    and every test here says which hosts it means."""
+    monkeypatch.delenv(EMBED_HOSTS_SETTING, raising=False)
 
 
 class _Document(HTMLParser):
@@ -371,3 +382,242 @@ class TestValues:
         """Being Markup says someone decided a value could be shown, not that
         it was cut down to this list."""
         assert sanitize_html(Markup("<p>a</p><script>b</script>")) == "<p>a</p>"
+
+
+# ── Embedded players ─────────────────────────────────────────────────────
+
+HOSTS = ["www.youtube.com", "player.vimeo.com"]
+VIDEO = "https://www.youtube.com/embed/abc"
+FORCED = "".join(f' {name}="{value}"' for name, value in EMBED_FORCED_ATTRIBUTES)
+
+
+def _embeds(body, hosts=HOSTS):
+    return _tags(sanitize_html(body, embed_hosts=hosts), "iframe")
+
+
+class TestEmbeds:
+    def test_the_forced_attributes_are_the_documented_ones(self):
+        assert FORCED == (
+            ' sandbox="allow-scripts allow-same-origin allow-popups'
+            ' allow-presentation" loading="lazy"'
+            ' referrerpolicy="strict-origin-when-cross-origin"'
+        )
+
+    def test_a_listed_host_is_kept_with_the_forced_attributes(self):
+        assert (
+            sanitize_html(f'<p>a</p><iframe src="{VIDEO}"></iframe>', embed_hosts=HOSTS)
+            == f'<p>a</p><iframe src="{VIDEO}"{FORCED}></iframe>'
+        )
+
+    def test_a_player_embed_code_keeps_only_what_the_list_allows(self):
+        """What a video host's share button writes, plus what a body could
+        add to it. The sandbox, loading and referrer policy are replaced,
+        the rest of what is not on the list goes."""
+        body = (
+            '<iframe width="560" height="315" '
+            'src="https://www.youtube.com/embed/abc?si=x&amp;t=1" '
+            'title="A &quot;talk&quot;" frameborder="0" allow="accelerometer; '
+            "autoplay; clipboard-write; encrypted-media; gyroscope; "
+            'picture-in-picture; web-share" referrerpolicy="unsafe-url" '
+            'allowfullscreen sandbox="allow-top-navigation allow-scripts" '
+            'loading="eager" lang="en" style="position:fixed" onload="alert(1)" '
+            'srcdoc="&lt;script&gt;alert(1)&lt;/script&gt;" name="n" id="i" '
+            'class="c">fallback <b>text</b></iframe>'
+        )
+        assert sanitize_html(body, embed_hosts=HOSTS) == (
+            '<iframe src="https://www.youtube.com/embed/abc?si=x&amp;t=1" '
+            'width="560" height="315" title="A &quot;talk&quot;" '
+            'allow="encrypted-media; picture-in-picture" allowfullscreen=""'
+            f"{FORCED}></iframe>"
+        )
+        (frame,) = _embeds(body)
+        assert set(frame) == set(EMBED_ATTRIBUTES) | {
+            name for name, _ in EMBED_FORCED_ATTRIBUTES
+        }
+
+    @pytest.mark.parametrize(
+        "allow, kept",
+        [
+            (
+                "fullscreen *; picture-in-picture 'self'",
+                "fullscreen; picture-in-picture",
+            ),
+            ("FULLSCREEN;; fullscreen", "fullscreen"),
+            ("encrypted-media https://evil.example", "encrypted-media"),
+            ("autoplay; camera; microphone; geolocation", None),
+        ],
+    )
+    def test_allow_keeps_only_the_safe_permissions(self, allow, kept):
+        (frame,) = _embeds(f'<iframe src="{VIDEO}" allow="{allow}"></iframe>')
+        assert frame.get("allow") == kept
+
+    def test_an_unlisted_host_is_removed_with_its_content(self):
+        html = sanitize_html(
+            '<p>before</p><iframe src="https://evil.example/x">fallback '
+            "<b>text</b></iframe><p>after</p>",
+            embed_hosts=HOSTS,
+        )
+        assert html == "<p>before</p><p>after</p>"
+
+    @pytest.mark.parametrize(
+        "src",
+        [
+            "http://www.youtube.com/embed/abc",
+            "javascript:alert(1)",
+            "JaVaScRiPt:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==",
+            "/embed/abc",
+            "embed/abc",
+            "//www.youtube.com/embed/abc",
+            "https:www.youtube.com/embed/abc",
+            "https:/www.youtube.com/embed/abc",
+            # Another host that merely contains or ends with a listed one.
+            "https://www.youtube.com.evil.example/embed/abc",
+            "https://evil.example/www.youtube.com/embed/abc",
+            "https://evilwww.youtube.com/embed/abc",
+            # A subdomain or the parent of a listed host is another host.
+            "https://m.www.youtube.com/embed/abc",
+            "https://youtube.com/embed/abc",
+            # Userinfo, either way round.
+            "https://user@www.youtube.com/embed/abc",
+            "https://www.youtube.com@evil.example/embed/abc",
+            "https://www.youtube.com:pw@evil.example/embed/abc",
+            # What a browser reads differently from the text.
+            "https://evil.example\\@www.youtube.com/embed/abc",
+            "https://evil.example\\.www.youtube.com/embed/abc",
+            " https://www.youtube.com/embed/abc",
+            "https://www.you&#9;tube.com/embed/abc",
+            "https://www.youtube.com&#10;.evil.example/embed/abc",
+            "https://www.youtube.com%2eevil.example/embed/abc",
+            "https://www.youtube.com%2F@evil.example/embed/abc",
+            "https://www.yout\u03bfube.com/embed/abc",
+            "https://[::1]/embed/abc",
+            # A trailing dot, and a port.
+            "https://www.youtube.com./embed/abc",
+            "https://www.youtube.com:8443/embed/abc",
+        ],
+    )
+    def test_an_address_off_the_list_is_removed(self, src):
+        html = sanitize_html(
+            f'<p>a</p><iframe src="{src}">fallback</iframe><p>b</p>',
+            embed_hosts=HOSTS,
+        )
+        assert html == "<p>a</p><p>b</p>"
+
+    @pytest.mark.parametrize(
+        "src",
+        [
+            "HTTPS://WWW.YOUTUBE.COM/embed/abc",
+            "https://WWW.YouTube.com/embed/abc",
+            "https://player.vimeo.com/video/1?h=2#t=3",
+            "https://www.youtube.com",
+            "https://www.youtube.com?x=1",
+            "https://www.youtube.com#x",
+        ],
+    )
+    def test_a_listed_host_is_matched_whatever_its_case(self, src):
+        (frame,) = _embeds(f'<iframe src="{src}"></iframe>')
+        assert frame["src"] == src
+        assert frame["sandbox"] == dict(EMBED_FORCED_ATTRIBUTES)["sandbox"]
+
+    def test_an_entry_is_matched_whatever_its_case(self):
+        (frame,) = _embeds(f'<iframe src="{VIDEO}"></iframe>', [" WWW.YouTube.COM "])
+        assert frame["src"] == VIDEO
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "<iframe></iframe>",
+            '<iframe srcdoc="&lt;script&gt;alert(1)&lt;/script&gt;"></iframe>',
+            '<iframe name="x" title="t">fallback</iframe>',
+        ],
+    )
+    def test_an_iframe_with_no_src_is_removed(self, body):
+        assert sanitize_html(f"<p>a</p>{body}", embed_hosts=HOSTS) == "<p>a</p>"
+
+    def test_what_a_kept_iframe_held_goes(self):
+        html = sanitize_html(
+            f'<iframe src="{VIDEO}"><script>alert(1)</script><pre>\nx</iframe>',
+            embed_hosts=HOSTS,
+        )
+        assert html == f'<iframe src="{VIDEO}"{FORCED}></iframe>'
+
+    def test_an_unclosed_iframe_takes_the_rest_of_the_body_with_it(self):
+        """A browser reads everything after an unclosed iframe as its
+        fallback and never shows it, so the page loses nothing it showed."""
+        html = sanitize_html(
+            f'<p>a</p><iframe src="{VIDEO}">rest <b>of</b> the body',
+            embed_hosts=HOSTS,
+        )
+        assert html == f'<p>a</p><iframe src="{VIDEO}"{FORCED}></iframe>'
+
+    @pytest.mark.parametrize("hosts", [None, [], "", " , "])
+    def test_no_iframe_is_kept_when_no_host_is_listed(self, hosts):
+        assert _embeds(f'<iframe src="{VIDEO}"></iframe>', hosts) == []
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            f'<iframe src="{VIDEO}" width="560" allow="fullscreen" '
+            "allowfullscreen></iframe>",
+            f'<p>a<iframe src="{VIDEO}" title="t">x</iframe>b</p>',
+            f'<p><object><iframe src="{VIDEO}"></iframe><p>x</p></object></p>',
+            f'<table><iframe src="{VIDEO}"></iframe><tr><td>c</td></tr></table>',
+            '<iframe src="https://evil.example/">x</iframe><pre>\n\ny</pre>',
+            f'<iframe src="{VIDEO}">&lt;/iframe&gt;<p title="</iframe>">',
+            f'<iframe src="{VIDEO}">unclosed <pre>\n',
+        ],
+    )
+    def test_cleaning_a_cleaned_body_with_embeds_changes_nothing(self, body):
+        once = sanitize_html(body, embed_hosts=HOSTS)
+        assert sanitize_html(once, embed_hosts=HOSTS) == once
+
+
+class TestEmbedHostsSetting:
+    """RICH_TEXT_EMBED_HOSTS, read when the filter runs."""
+
+    def test_the_app_config_names_the_hosts(self):
+        app = Flask(__name__)
+        app.config[EMBED_HOSTS_SETTING] = ["www.youtube.com"]
+        with app.app_context():
+            assert _tags(sanitize_html(f'<iframe src="{VIDEO}"></iframe>'), "iframe")
+
+    def test_it_is_read_at_call_time(self):
+        app = Flask(__name__)
+        body = f'<iframe src="{VIDEO}"></iframe>'
+        with app.app_context():
+            app.config[EMBED_HOSTS_SETTING] = ["www.youtube.com"]
+            assert sanitize_html(body) != ""
+            app.config[EMBED_HOSTS_SETTING] = []
+            assert sanitize_html(body) == ""
+
+    def test_a_comma_separated_string_names_the_hosts(self):
+        """What [tool.splent.config] writes into the environment for a TOML
+        list, and what a config.py may copy from it."""
+        app = Flask(__name__)
+        app.config[EMBED_HOSTS_SETTING] = "player.vimeo.com, www.youtube.com"
+        with app.app_context():
+            assert _tags(sanitize_html(f'<iframe src="{VIDEO}"></iframe>'), "iframe")
+
+    def test_the_environment_is_read_when_the_app_config_says_nothing(
+        self, monkeypatch
+    ):
+        monkeypatch.setenv(EMBED_HOSTS_SETTING, "player.vimeo.com,www.youtube.com")
+        body = f'<iframe src="{VIDEO}"></iframe>'
+        with Flask(__name__).app_context():
+            assert _tags(sanitize_html(body), "iframe")
+        assert _tags(sanitize_html(body), "iframe")
+
+    def test_the_app_config_comes_before_the_environment(self, monkeypatch):
+        monkeypatch.setenv(EMBED_HOSTS_SETTING, "www.youtube.com")
+        app = Flask(__name__)
+        app.config[EMBED_HOSTS_SETTING] = ""
+        with app.app_context():
+            assert sanitize_html(f'<iframe src="{VIDEO}"></iframe>') == ""
+
+    def test_the_argument_comes_before_the_setting(self, monkeypatch):
+        monkeypatch.setenv(EMBED_HOSTS_SETTING, "www.youtube.com")
+        body = f'<iframe src="{VIDEO}"></iframe>'
+        assert sanitize_html(body, embed_hosts=[]) == ""
+        assert sanitize_html(body, embed_hosts="") == ""

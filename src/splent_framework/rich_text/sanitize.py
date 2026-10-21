@@ -17,9 +17,12 @@
 # one receives HTML straight from an editor or an import, so it keeps what
 # the catalog's editors write and nothing else.
 
+import os
 import re
+from functools import partial
 
 import nh3
+from flask import current_app
 from markupsafe import Markup
 
 # ── The allowlist ────────────────────────────────────────────────────────
@@ -120,8 +123,63 @@ LINK_REL = "noopener noreferrer"
 # does not name goes and leaves its text behind. These are the ones whose
 # content a visitor's browser never shows, so keeping it would put on the
 # page text that was never on it: the fallback inside an iframe, or the
-# source of a script.
+# source of a script. An iframe from a host RICH_TEXT_EMBED_HOSTS lists is
+# the one exception, below.
 DROPPED_WITH_CONTENT = frozenset({"script", "style", "iframe", "noscript", "template"})
+
+# ── Embedded players ─────────────────────────────────────────────────────
+
+# Bodies imported from the old sites embed videos and puzzles in iframes.
+# An iframe is a whole page from somewhere else inside this one, so none is
+# kept unless the product names the host it comes from. The setting holds
+# host names, from app.config (a list, or one comma separated string) or
+# else from the environment, where [tool.splent.config] lands a TOML list
+# as a comma separated string.
+EMBED_HOSTS_SETTING = "RICH_TEXT_EMBED_HOSTS"
+
+# A listed host must be written exactly as the address writes it, so
+# "www.youtube.com" and "youtube.com" are two entries. Subdomains are not
+# included, because a provider that gives every account its own subdomain
+# (a blog host, a page host) would let anyone with an account in.
+
+# What a kept iframe keeps, in the order it is written back. title names
+# the frame for a screen reader. allowfullscreen is how players written
+# before allow="fullscreen" ask for it.
+EMBED_ATTRIBUTES = ("src", "width", "height", "title", "allow", "allowfullscreen")
+
+# The permissions a kept iframe may ask for in allow. Everything else a
+# player's embed code asks for (autoplay, clipboard-write, the motion
+# sensors, web-share) is dropped, and an origin written after a permission
+# goes too, so the permission applies to the frame's own src only.
+EMBED_PERMISSIONS = frozenset({"fullscreen", "picture-in-picture", "encrypted-media"})
+
+# Written on every kept iframe, in place of whatever the body said.
+#
+# The sandbox lets the player run its scripts with its own cookies, open a
+# window (the "watch on the site" link, which stays sandboxed) and present
+# on a cast device. It leaves out navigating this page, submitting forms,
+# opening dialogs and downloads. allow-scripts with allow-same-origin would
+# let a frame from this site's own origin lift its sandbox, which is why a
+# product never lists its own host.
+#
+# loading="lazy" keeps a page of embeds from fetching every player at once.
+# strict-origin-when-cross-origin sends the player this site's origin and
+# no path, which the video hosts now ask for before they play.
+EMBED_FORCED_ATTRIBUTES = (
+    ("sandbox", "allow-scripts allow-same-origin allow-popups allow-presentation"),
+    ("loading", "lazy"),
+    ("referrerpolicy", "strict-origin-when-cross-origin"),
+)
+
+# https://, a host of ASCII letters, digits, dots and hyphens, then the end
+# or a path, query or fragment. A browser reads the host up to the first
+# /, ?, # or backslash, and every way of making an address say one host
+# while the browser loads another puts something before that point that
+# the pattern refuses: userinfo and its @, a backslash, a space, a tab or
+# newline the browser drops, a percent escape, a port, a letter outside
+# ASCII. An address with no scheme fails, and so does a trailing dot,
+# since the host then differs from the entry.
+_EMBED_URL = re.compile(r"https://([a-z0-9.-]+)(?:[/?#]|\Z)", re.ASCII | re.IGNORECASE)
 
 # ── Images take http(s) or the site's own paths ─────────────────────────
 
@@ -141,16 +199,59 @@ def _scheme(url: str) -> str | None:
     return match.group(1).lower() if match else None
 
 
-def _narrow(tag: str, attribute: str, value: str) -> str | None:
+def _embeddable(url: str, hosts: frozenset) -> bool:
+    """Whether an iframe may load ``url``, an https address on a listed host."""
+    match = _EMBED_URL.match(url)
+    return match is not None and match.group(1).lower() in hosts
+
+
+def _permissions(value: str) -> str | None:
+    """An iframe's allow cut down to EMBED_PERMISSIONS, or None if none is left."""
+    kept = []
+    for directive in value.split(";"):
+        words = directive.split()
+        name = words[0].lower() if words else ""
+        if name in EMBED_PERMISSIONS and name not in kept:
+            kept.append(name)
+    return "; ".join(kept) or None
+
+
+def _narrow(hosts: frozenset, tag: str, attribute: str, value: str) -> str | None:
     """nh3's attribute filter: keep a value, or None to drop the attribute.
 
-    It only ever takes away. nh3 has already checked the scheme against
-    ALLOWED_URL_SCHEMES, which is one list for every element, and mailto
-    belongs on a link but not in an image's src.
+    It only ever takes away or rewrites. nh3 has already checked the scheme
+    against ALLOWED_URL_SCHEMES, which is one list for every element, and
+    mailto belongs on a link but not in an image's src. An iframe only gets
+    here when ``hosts`` names some host, and it loses its src unless the
+    address is on one of them.
     """
-    if tag == "img" and attribute == "src" and _scheme(value) not in _IMAGE_SCHEMES:
-        return None
+    if tag == "img" and attribute == "src":
+        return value if _scheme(value) in _IMAGE_SCHEMES else None
+    if tag == "iframe":
+        if attribute == "src":
+            return value if _embeddable(value, hosts) else None
+        if attribute == "allow":
+            return _permissions(value)
     return value
+
+
+def _embed_hosts() -> frozenset:
+    """RICH_TEXT_EMBED_HOSTS, from the app config, else the environment."""
+    try:
+        value = current_app.config.get(EMBED_HOSTS_SETTING)
+    except RuntimeError:  # outside an application context
+        value = None
+    if value is None:
+        value = os.getenv(EMBED_HOSTS_SETTING)
+    return _host_set(value)
+
+
+def _host_set(value) -> frozenset:
+    """Host names from a list or a comma separated string, lower case."""
+    if not value:
+        return frozenset()
+    items = re.split(r"[\s,]+", value) if isinstance(value, str) else value
+    return frozenset(str(item).strip().lower() for item in items if str(item).strip())
 
 
 # ── Settling ─────────────────────────────────────────────────────────────
@@ -173,18 +274,41 @@ _PRE_LOSES_ITS_NEWLINE = nh3.clean("<pre>\n\nx</pre>", tags={"pre"}) == "<pre>\n
 
 # A tag as html5ever writes one: lower case name, every attribute
 # double quoted with any quote inside it escaped. Text never holds a bare
-# <, so every < in nh3's output starts one of these.
+# <, so outside an iframe every < in nh3's output starts one of these.
 _TAG = re.compile(r'<(/?)([a-z][a-z0-9]*)((?: [a-z]+="[^"]*")*)>')
+_ATTRIBUTE = re.compile(r' ([a-z]+)="([^"]*)"')
+_IFRAME_END = "</iframe>"
+
+
+def _embed(attributes: str) -> str:
+    """A kept iframe written back with the forced attributes, or "".
+
+    nh3 has already dropped a src not on a listed host, so an iframe with
+    no src is one to remove. Only EMBED_ATTRIBUTES are written back, which
+    leaves out the lang every element may carry, and the values are copied
+    as nh3 escaped them.
+    """
+    values = dict(_ATTRIBUTE.findall(attributes))
+    if "src" not in values:
+        return ""
+    kept = "".join(
+        f' {name}="{values[name]}"' for name in EMBED_ATTRIBUTES if name in values
+    )
+    forced = "".join(f' {name}="{value}"' for name, value in EMBED_FORCED_ATTRIBUTES)
+    return f"<iframe{kept}{forced}></iframe>"
 
 
 def _settle(html: str) -> str:
-    """nh3's output with the change the next parse would otherwise make.
+    """nh3's output with the two changes the next parse would otherwise make.
 
-    A pre whose text starts with a newline gets the one the parser drops.
-    Tags are read whole, so a "<pre>" inside an attribute value is left
-    alone.
+    A pre whose text starts with a newline gets the one the parser drops,
+    and an iframe is written back with the forced attributes and nothing
+    inside it, or taken out with whatever it held when it has no src. An
+    iframe's content is raw text, a < included, so it is skipped rather
+    than read for tags. Tags are read whole, so a "<pre>" inside an
+    attribute value is left alone.
     """
-    if not _PRE_LOSES_ITS_NEWLINE or "<pre" not in html:
+    if "<pre" not in html and "<iframe" not in html:
         return html
     out = []
     pos = 0
@@ -198,26 +322,39 @@ def _settle(html: str) -> str:
             pos = start + 1
             continue
         pos = tag.end()
-        out.append(tag.group())
-        closing, name, _ = tag.groups()
-        if name == "pre" and not closing and html.startswith("\n", pos):
-            out.append("\n")
+        closing, name, attributes = tag.groups()
+        if closing or name not in ("pre", "iframe"):
+            out.append(tag.group())
+        elif name == "pre":
+            out.append(tag.group())
+            if _PRE_LOSES_ITS_NEWLINE and html.startswith("\n", pos):
+                out.append("\n")
+        else:
+            end = html.find(_IFRAME_END, pos)
+            pos = len(html) if end == -1 else end + len(_IFRAME_END)
+            out.append(_embed(attributes))
     out.append(html[pos:])
     return "".join(out)
 
 
 # ── Cleaning ─────────────────────────────────────────────────────────────
 
+_EMBED_TAGS = ALLOWED_TAGS | {"iframe"}
+_EMBED_DROPPED_WITH_CONTENT = DROPPED_WITH_CONTENT - {"iframe"}
+_EMBED_ATTRIBUTES = {**ALLOWED_ATTRIBUTES, "iframe": frozenset(EMBED_ATTRIBUTES)}
 
-def _clean_once(html: str) -> str:
+
+def _clean_once(html: str, hosts: frozenset) -> str:
     """One nh3 pass against the allowlist, settled."""
     return _settle(
         nh3.clean(
             html,
-            tags=ALLOWED_TAGS,
-            clean_content_tags=DROPPED_WITH_CONTENT,
-            attributes=ALLOWED_ATTRIBUTES,
-            attribute_filter=_narrow,
+            tags=_EMBED_TAGS if hosts else ALLOWED_TAGS,
+            clean_content_tags=(
+                _EMBED_DROPPED_WITH_CONTENT if hosts else DROPPED_WITH_CONTENT
+            ),
+            attributes=_EMBED_ATTRIBUTES if hosts else ALLOWED_ATTRIBUTES,
+            attribute_filter=partial(_narrow, hosts),
             tag_attribute_values=ALLOWED_ATTRIBUTE_VALUES,
             url_schemes=ALLOWED_URL_SCHEMES,
             link_rel=LINK_REL,
@@ -226,7 +363,7 @@ def _clean_once(html: str) -> str:
     )
 
 
-def sanitize_html(value) -> Markup:
+def sanitize_html(value, *, embed_hosts=None) -> Markup:
     """Stored HTML cut down to what a rich text body may contain.
 
     Returns Markup, so the result renders as markup with no further
@@ -246,12 +383,18 @@ def sanitize_html(value) -> Markup:
     content. Any other element the list does not name goes and leaves its
     text behind, so a form or an h1 in a stored body costs the markup but
     never the words. HTML comments go too.
+
+    An iframe whose src is https on a host RICH_TEXT_EMBED_HOSTS lists is
+    kept with EMBED_ATTRIBUTES and the EMBED_FORCED_ATTRIBUTES, and no
+    content. ``embed_hosts`` replaces the setting for one call, a list or
+    a comma separated string, empty for none.
     """
     if value is None:
         return Markup("")
+    hosts = _embed_hosts() if embed_hosts is None else _host_set(embed_hosts)
     html = str(value)
     for _ in range(MAX_PASSES):
-        cleaned = _clean_once(html)
+        cleaned = _clean_once(html, hosts)
         if cleaned == html:
             return Markup(cleaned)
         html = cleaned

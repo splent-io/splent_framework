@@ -147,6 +147,22 @@ class TestFilters:
             out = render_template_string("{{ body | rich_text }}", body="<p>a</p>")
         assert out == "<p>a</p>"
 
+    def test_rich_text_keeps_an_embed_from_a_host_the_app_lists(self, app, monkeypatch):
+        monkeypatch.delenv("RICH_TEXT_EMBED_HOSTS", raising=False)
+        app.config["RICH_TEXT_EMBED_HOSTS"] = ["www.youtube.com"]
+        JinjaManager(app)
+        body = (
+            '<iframe src="https://www.youtube.com/embed/abc"></iframe>'
+            '<iframe src="https://evil.example/">x</iframe>'
+        )
+        with app.test_request_context():
+            out = render_template_string("{{ body | rich_text }}", body=body)
+        assert out == (
+            '<iframe src="https://www.youtube.com/embed/abc" sandbox="allow-scripts'
+            ' allow-same-origin allow-popups allow-presentation" loading="lazy"'
+            ' referrerpolicy="strict-origin-when-cross-origin"></iframe>'
+        )
+
     def test_rich_text_renders_a_missing_body_as_nothing(self, app):
         JinjaManager(app)
         with app.test_request_context():

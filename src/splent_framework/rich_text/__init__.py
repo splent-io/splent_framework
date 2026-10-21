@@ -12,6 +12,11 @@ and Python code that needs the same result calls the function behind it::
     html = sanitize_html(event.description)
 
 Never ``| safe`` on a stored value. It runs whatever the value contains.
+The filter's output is markup, so it goes where elements go, never inside
+an attribute or in textarea, script, style or noscript.
+
+An iframe is kept only when its src is https on a host the product lists
+in ``RICH_TEXT_EMBED_HOSTS``, and it is then sandboxed.
 
 This is a package of its own rather than part of
 ``splent_framework.markdown`` because the two clean different input
@@ -28,6 +33,10 @@ from splent_framework.rich_text.sanitize import (
     ALLOWED_TAGS,
     ALLOWED_URL_SCHEMES,
     DROPPED_WITH_CONTENT,
+    EMBED_ATTRIBUTES,
+    EMBED_FORCED_ATTRIBUTES,
+    EMBED_HOSTS_SETTING,
+    EMBED_PERMISSIONS,
     LINK_REL,
     MAX_PASSES,
     sanitize_html,
@@ -39,6 +48,10 @@ __all__ = [
     "ALLOWED_TAGS",
     "ALLOWED_URL_SCHEMES",
     "DROPPED_WITH_CONTENT",
+    "EMBED_ATTRIBUTES",
+    "EMBED_FORCED_ATTRIBUTES",
+    "EMBED_HOSTS_SETTING",
+    "EMBED_PERMISSIONS",
     "LINK_REL",
     "MAX_PASSES",
     "sanitize_html",
