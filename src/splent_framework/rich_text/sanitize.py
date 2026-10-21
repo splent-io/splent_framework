@@ -152,7 +152,77 @@ def _narrow(tag: str, attribute: str, value: str) -> str | None:
     return value
 
 
+# ── Settling ─────────────────────────────────────────────────────────────
+
+# Cleaning once is not enough for the result to be stable. nh3 unwraps an
+# element it does not keep and leaves its children where it stood, and
+# some of those elements (object, applet, button, marquee) are boundaries
+# a browser's parser does not cross, so <p><object><p>x</p></object></p>
+# comes out as a p inside a p, which the next parse turns into three
+# paragraphs. Running nh3 again on its own output until nothing changes
+# settles it, which takes three passes for everything found so far.
+MAX_PASSES = 4
+
+# html5ever writes a <pre> back without the newline the HTML parser drops
+# right after the start tag, so a pre whose text starts with a newline
+# loses it every time it is parsed. The probe asks the installed nh3 rather
+# than assuming, so a release that writes the newline back is not given a
+# second one.
+_PRE_LOSES_ITS_NEWLINE = nh3.clean("<pre>\n\nx</pre>", tags={"pre"}) == "<pre>\nx</pre>"
+
+# A tag as html5ever writes one: lower case name, every attribute
+# double quoted with any quote inside it escaped. Text never holds a bare
+# <, so every < in nh3's output starts one of these.
+_TAG = re.compile(r'<(/?)([a-z][a-z0-9]*)((?: [a-z]+="[^"]*")*)>')
+
+
+def _settle(html: str) -> str:
+    """nh3's output with the change the next parse would otherwise make.
+
+    A pre whose text starts with a newline gets the one the parser drops.
+    Tags are read whole, so a "<pre>" inside an attribute value is left
+    alone.
+    """
+    if not _PRE_LOSES_ITS_NEWLINE or "<pre" not in html:
+        return html
+    out = []
+    pos = 0
+    while (start := html.find("<", pos)) != -1:
+        out.append(html[pos:start])
+        tag = _TAG.match(html, start)
+        if tag is None:
+            # nh3 never writes this. Shown as text, a stray < can do no
+            # harm and the rest of the body is still read.
+            out.append("&lt;")
+            pos = start + 1
+            continue
+        pos = tag.end()
+        out.append(tag.group())
+        closing, name, _ = tag.groups()
+        if name == "pre" and not closing and html.startswith("\n", pos):
+            out.append("\n")
+    out.append(html[pos:])
+    return "".join(out)
+
+
 # ── Cleaning ─────────────────────────────────────────────────────────────
+
+
+def _clean_once(html: str) -> str:
+    """One nh3 pass against the allowlist, settled."""
+    return _settle(
+        nh3.clean(
+            html,
+            tags=ALLOWED_TAGS,
+            clean_content_tags=DROPPED_WITH_CONTENT,
+            attributes=ALLOWED_ATTRIBUTES,
+            attribute_filter=_narrow,
+            tag_attribute_values=ALLOWED_ATTRIBUTE_VALUES,
+            url_schemes=ALLOWED_URL_SCHEMES,
+            link_rel=LINK_REL,
+            strip_comments=True,
+        )
+    )
 
 
 def sanitize_html(value) -> Markup:
@@ -160,8 +230,12 @@ def sanitize_html(value) -> Markup:
 
     Returns Markup, so the result renders as markup with no further
     filter. ``None`` is an empty body, and any other value is read as its
-    string. Cleaning a cleaned body gives it back unchanged, so a value
-    cleaned when it is saved and again when it is shown loses nothing.
+    string. The result is settled, so cleaning it again gives it back
+    unchanged and a value cleaned when it is saved and again when it is
+    shown loses nothing more the second time. nh3 runs on its own output
+    until nothing changes, at most MAX_PASSES times, and a body still
+    changing after that, which takes markup no editor writes, is reduced
+    to its text.
 
     A value that is already Markup is cleaned all the same. Being Markup
     says someone decided it could be shown, not that it was cut down to
@@ -174,16 +248,10 @@ def sanitize_html(value) -> Markup:
     """
     if value is None:
         return Markup("")
-    return Markup(
-        nh3.clean(
-            str(value),
-            tags=ALLOWED_TAGS,
-            clean_content_tags=DROPPED_WITH_CONTENT,
-            attributes=ALLOWED_ATTRIBUTES,
-            attribute_filter=_narrow,
-            tag_attribute_values=ALLOWED_ATTRIBUTE_VALUES,
-            url_schemes=ALLOWED_URL_SCHEMES,
-            link_rel=LINK_REL,
-            strip_comments=True,
-        )
-    )
+    html = str(value)
+    for _ in range(MAX_PASSES):
+        cleaned = _clean_once(html)
+        if cleaned == html:
+            return Markup(cleaned)
+        html = cleaned
+    return Markup(nh3.clean(html, tags=set()))

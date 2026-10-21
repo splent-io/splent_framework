@@ -18,6 +18,7 @@ from splent_framework.rich_text import (
     LINK_REL,
     sanitize_html,
 )
+from splent_framework.rich_text import sanitize
 
 
 class _Document(HTMLParser):
@@ -273,6 +274,60 @@ class TestIdempotence:
     def test_cleaning_a_cleaned_body_changes_nothing(self, body):
         once = sanitize_html(body)
         assert sanitize_html(once) == once
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            # nh3 unwraps the boundary and keeps the p inside, which the
+            # next parse splits into three paragraphs.
+            "<p><object><p>x</p></object></p>",
+            "<p><applet><p>x</p></applet></p>",
+            "<p><button><p>x</p></button></p>",
+            "<p><marquee><p>x</p></marquee></p>",
+            "<h2><object><h3>x</h3></object></h2>",
+            "<li><object><li>x</li></object></li>",
+            '<a href="/a"><object><a href="/b">x</a></object></a>',
+            '<a href="/x"><object><p><a href="/y">t</a></p></object></a>',
+            "<pre><object>\nx</object></pre>",
+        ],
+    )
+    def test_a_misnested_body_settles(self, body):
+        once = sanitize_html(body)
+        assert sanitize_html(once) == once
+
+    @pytest.mark.parametrize(
+        "body", ["<pre>\nx</pre>", "<pre>\n\nx</pre>", '<pre title="t">\n\n\nx</pre>']
+    )
+    def test_a_pre_that_starts_with_a_newline_settles(self, body):
+        once = sanitize_html(body)
+        assert sanitize_html(once) == once
+
+    def test_a_pre_keeps_the_blank_line_it_starts_with(self):
+        """The parser drops one newline right after <pre>, so the second is
+        a blank line on the page, and it is still there after cleaning."""
+        assert sanitize_html("<pre>\n\nx</pre>") == "<pre>\n\nx</pre>"
+
+    def test_a_pre_inside_an_attribute_is_left_alone(self):
+        html = sanitize_html('<p title="<pre>\nx">t</p>')
+        assert _tags(html, "p") == [{"title": "<pre>\nx"}]
+        assert sanitize_html(html) == html
+
+    def test_a_body_that_does_not_settle_keeps_its_words(self, monkeypatch):
+        """With one pass allowed, the object case is still changing when the
+        passes run out, so it is reduced to its text, which is settled."""
+        monkeypatch.setattr(sanitize, "MAX_PASSES", 1)
+        once = sanitize_html("<p><object><p>x</p><b>1 &lt; 2</b></object></p>")
+        assert once == "x1 &lt; 2"
+        assert sanitize_html(once) == once
+
+    def test_a_stray_bracket_in_nh3_output_is_shown_as_text(self):
+        """nh3 never writes one, and the settling step would rather show it
+        than guess at a tag."""
+        assert sanitize._settle("<pre>\nx</pre>< y") == "<pre>\n\nx</pre>&lt; y"
+
+    def test_the_newline_is_only_restored_when_nh3_drops_it(self, monkeypatch):
+        monkeypatch.setattr(sanitize, "_PRE_LOSES_ITS_NEWLINE", False)
+        assert sanitize._settle("<pre>\nx</pre>") == "<pre>\nx</pre>"
 
 
 class TestValues:

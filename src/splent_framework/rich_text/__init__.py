@@ -29,6 +29,7 @@ from splent_framework.rich_text.sanitize import (
     ALLOWED_URL_SCHEMES,
     DROPPED_WITH_CONTENT,
     LINK_REL,
+    MAX_PASSES,
     sanitize_html,
 )
 
@@ -39,5 +40,6 @@ __all__ = [
     "ALLOWED_URL_SCHEMES",
     "DROPPED_WITH_CONTENT",
     "LINK_REL",
+    "MAX_PASSES",
     "sanitize_html",
 ]
