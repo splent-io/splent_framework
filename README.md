@@ -88,6 +88,47 @@ register_readiness_check("search", lambda: client.ping(), app)
 | `SPLENT_READY_PATH` | `/readyz` | Where the readiness probe answers. `off` turns it off. |
 | `SPLENT_READY_TIMEOUT` | `3` | Seconds the checks may take before the probe answers 503. While a slow check is still running, the next probes answer 503 at once. |
 
+## Background tasks
+
+`splent_framework.tasks` runs work outside the request: a feature marks a
+function at the top level of a module with `@task` and enqueues it with
+the ids it needs.
+
+```python
+from splent_framework.tasks import enqueue, get_run, task
+
+@task(timeout=60, retries=2)
+def transform_uvl(hubfile_id):
+    ...
+
+run = enqueue(transform_uvl, {"hubfile_id": hubfile.id}, key=hubfile.id)
+get_run(run.id).status   # waiting, queued, running, succeeded, failed, timed_out, dropped
+```
+
+A task enqueued after a write that is not committed yet waits for the
+commit, and is dropped if the transaction, or the savepoint it was
+enqueued in, is rolled back; with nothing pending it starts at once
+(`after_commit=True` or `False` decides it instead). Each run gets an app context and a database session of its
+own. A `key` merges the run into a run of the same task and key that has
+not started yet. A failed attempt is retried up to the task's `retries`
+(at most 10), waiting `backoff` seconds (10) and twice as long each time
+after. Arguments must be JSON values in every mode, and a task must do no
+harm when it runs twice.
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `TASKS_MODE` | `thread` | `sync` runs the task in the caller before `enqueue` returns, which the testing configuration always uses. `thread` runs it in a bounded pool of the web process: lost if the process stops, and a thread cannot be stopped at its timeout, so a slow run is only logged and marked `overdue`. `rq` queues it in Redis for `python -m splent_framework.tasks.worker`, which stops an attempt at its timeout and survives a restart of the web; it needs `splent_framework[rq]`. Anything else stops the app at start. |
+| `TASKS_THREAD_WORKERS` | `2` | Tasks that run at once in `thread` mode. |
+| `TASKS_DEFAULT_TIMEOUT` | `180` | Seconds an attempt may take when its task names none. |
+| `TASKS_REDIS_URL` | `REDIS_URL` | The Redis of the `rq` queue. `/readyz` depends on it in that mode. |
+| `TASKS_QUEUE` | the product's name | The queue, so two products on one Redis keep their work apart. |
+| `TASKS_RUN_TTL` | `86400` | Seconds Redis keeps the record of an ended run. |
+
+The worker builds the product's app from `SPLENT_APP` in the profile
+`SPLENT_ENV` names, and `python -m splent_framework.tasks.worker --check`
+exits 0 while a worker on the same host is alive, for a container's
+healthcheck. `--burst` stops when the queue is empty.
+
 ## Requirements
 
 - Python 3.13+

@@ -36,6 +36,7 @@ from splent_framework.managers.cookie_security_manager import CookieSecurityMana
 from splent_framework.managers.security_headers_manager import SecurityHeadersManager
 from splent_framework.managers.static_cache_manager import StaticCacheManager
 from splent_framework.managers.health_manager import HealthManager
+from splent_framework.managers.task_manager import TaskManager
 from splent_framework.managers.config_manager import resolve_config_name
 from splent_framework.configuration.default_config import operator_settings
 from splent_framework.configuration.layers import ENVIRONMENT
@@ -120,6 +121,9 @@ _PIPELINE = [
         "cookie_policy",
         lambda app, **kw: CookieSecurityManager.check_samesite(app),
     ),
+    # Also once every layer is in, so TASKS_MODE is the one the deployment
+    # chose. A mode that cannot work stops the app here (task_manager.py).
+    ("tasks", lambda app, **kw: TaskManager.init_app(app)),
     # Last, after the features and the session. Binds the instance prepared
     # before the features, with their exemptions. The cookie keys it
     # defaults (SameSite, HttpOnly) come from Config already; its fallback

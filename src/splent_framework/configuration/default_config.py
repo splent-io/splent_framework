@@ -49,6 +49,16 @@ _SAMESITE = {"lax": "Lax", "strict": "Strict", "none": "None"}
 _SIZE_UNITS = {"": 1, "B": 1, "K": 1024, "KB": 1024, "M": 1024**2, "MB": 1024**2}
 _SIZE_UNITS.update({"G": 1024**3, "GB": 1024**3})
 
+# The settings of splent_framework.tasks (TaskSettings in tasks/dispatch.py).
+TASK_SETTINGS = (
+    "TASKS_MODE",
+    "TASKS_THREAD_WORKERS",
+    "TASKS_DEFAULT_TIMEOUT",
+    "TASKS_REDIS_URL",
+    "TASKS_QUEUE",
+    "TASKS_RUN_TTL",
+)
+
 
 def env_flag(name: str, default: bool | None = None) -> bool | None:
     """A yes or no variable, or ``default`` when it is unset, blank or unclear."""
@@ -194,6 +204,16 @@ class Config:
     REMEMBER_COOKIE_HTTPONLY = True
     REMEMBER_COOKIE_SAMESITE = "Lax"
 
+    # Background tasks (splent_framework.tasks): empty runs them in threads
+    # of the web process. TaskSettings in tasks/dispatch.py says what each
+    # one means; the environment overrides any of them.
+    TASKS_MODE = ""
+    TASKS_THREAD_WORKERS = 2
+    TASKS_DEFAULT_TIMEOUT = 180
+    TASKS_REDIS_URL = ""
+    TASKS_QUEUE = ""
+    TASKS_RUN_TTL = 86400
+
     def __init__(self):
         # Resolved at instantiation time so runtime env changes are picked up
         self.TIMEZONE = os.getenv("TIMEZONE", "Europe/Madrid")
@@ -231,6 +251,14 @@ class Config:
             "BABEL_NEGOTIATE_FROM_HEADER", ""
         ).strip().lower() in {"1", "true", "yes", "on"}
 
+        # Where background tasks run (splent_framework.tasks). Whether a
+        # worker container exists is the deployment's to say, so a variable
+        # wins over the class attribute a product's config.py may set.
+        for key in TASK_SETTINGS:
+            value = (os.getenv(key) or "").strip()
+            if value:
+                setattr(self, key, value)
+
 
 class DevelopmentConfig(Config):
     DEBUG = True
@@ -246,6 +274,10 @@ class TestingConfig(Config):
 
     def __init__(self):
         super().__init__()
+        # Tests run their tasks in the caller, whatever the .env they share
+        # with development says; a test that wants another mode sets
+        # app.config["TASKS_MODE"] itself.
+        self.TASKS_MODE = "sync"
         self.SQLALCHEMY_DATABASE_URI = _build_db_uri(
             "MARIADB_TEST_DATABASE", "default_test_db"
         )

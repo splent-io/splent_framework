@@ -30,6 +30,7 @@ DOCUMENTED_SEQUENCE = [
     "session_cookies",
     "operator_settings",
     "cookie_policy",
+    "tasks",
     "csrf",
     "health",
 ]
