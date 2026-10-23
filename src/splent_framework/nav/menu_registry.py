@@ -53,8 +53,11 @@ ANONYMOUS = "anonymous"
 EVERYONE = "everyone"
 AUDIENCES = (SIGNED_IN, ANONYMOUS, EVERYONE)
 
-#: The sections every product has: (key, label, order, audience).
+#: The sections every product has: (key, label, order, audience). ``site``
+#: holds the entries of the site itself (Home, Explore), which visitors and
+#: accounts both see, at the top of the sidebar and without a heading.
 DEFAULT_SECTIONS = (
+    ("site", "", 50, EVERYONE),
     ("main", "Menu", 100, SIGNED_IN),
     ("admin", "Administration", 200, SIGNED_IN),
     ("developer", "Developer", 300, SIGNED_IN),
@@ -134,7 +137,7 @@ def register_menu_section(
         label: the heading. A string is translated at render time through
             gettext; a lazy string or a zero-argument callable also works.
             "" or None gives a section without a heading.
-        order: lower sorts first. The defaults use 100 to 500.
+        order: lower sorts first. The defaults use 50 to 500.
         audience: who sees the section, ``"signed_in"`` (the default),
             ``"anonymous"`` (only visitors who are not signed in) or
             ``"everyone"``.
@@ -178,9 +181,9 @@ def register_menu_item(
             leaves the entry out.
         href: a URL instead of an endpoint, as written. Give one of the two.
         icon: a feather icon name, drawn by the shell.
-        section: the section it belongs to (``main``, ``admin``,
-            ``developer``, ``account``, ``anonymous``, or one a feature
-            registered).
+        section: the section it belongs to (``site``, ``main``,
+            ``admin``, ``developer``, ``account``, ``anonymous``, or one a
+            feature registered).
         order: lower sorts first within the section; ties sort by key.
         roles: the roles that see it, the roles its screen asks for. None
             means everyone the section is for, narrowed to the roles of

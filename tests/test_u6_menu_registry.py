@@ -2,9 +2,10 @@
 
 Covers:
 - registration: keys replace, declarations are checked, sections and their
-  audiences, clear_menus restores the defaults
-- who sees an entry: the section's audience, the roles, an access policy
-  covering the endpoint, an inactive account
+  audiences, the default sections with site first, clear_menus restores
+  the defaults
+- who sees an entry: the section's audience (site is for everyone), the
+  roles, an access policy covering the endpoint, an inactive account
 - an entry without roles takes the roles role_required gives its screen,
   and one for visitors who are not signed in on such a screen is warned
   about once
@@ -207,7 +208,9 @@ class TestRegistering:
         assert [(s.key, s.order, s.audience) for s in get_menu_sections()] == [
             (key, order, audience) for key, _, order, audience in DEFAULT_SECTIONS
         ]
+        # site goes first and the others keep the order they had before it.
         assert [s.key for s in get_menu_sections()] == [
+            "site",
             "main",
             "admin",
             "developer",
@@ -215,9 +218,23 @@ class TestRegistering:
             "anonymous",
         ]
 
+    def test_the_site_section_is_for_everyone_and_has_no_heading(self):
+        site = get_menu_sections()[0]
+        assert (site.key, site.label, site.order, site.audience) == (
+            "site",
+            "",
+            50,
+            "everyone",
+        )
+
     def test_a_feature_adds_a_section(self):
         register_menu_section("research", "Research", 150)
-        assert [s.key for s in get_menu_sections()][:3] == ["main", "research", "admin"]
+        assert [s.key for s in get_menu_sections()][:4] == [
+            "site",
+            "main",
+            "research",
+            "admin",
+        ]
 
     def test_a_section_needs_a_known_audience(self):
         with pytest.raises(ValueError, match="audience"):
@@ -331,6 +348,23 @@ class TestVisibility:
             assert keys(menu("help")) == ["docs"]
         with serving(app, account="user"):
             assert keys(menu("help")) == ["docs"]
+
+    @pytest.mark.parametrize("account", [None, "user", "admin"])
+    def test_visitors_and_accounts_see_the_site_section(self, spanish_app, account):
+        register_menu_item("home", "Home", endpoint="home", section="site", order=0)
+        register_menu_item("explore", "Explore", endpoint="explore.index")
+        register_menu_item(
+            "login", "Log in", endpoint="auth.login", section="anonymous"
+        )
+        with serving(spanish_app, account=account):
+            sections = menu_sections()
+        assert sections[0]["key"] == "site"
+        assert sections[0]["label"] == ""
+        assert keys(sections[0]["entries"]) == ["home"]
+        # Above the sections each audience has to itself, with their headings.
+        assert [(s["key"], s["label"]) for s in sections[1:]] == (
+            [("anonymous", "Get started")] if account is None else [("main", "Menú")]
+        )
 
     def test_roles_in_a_section_for_everyone_need_a_signed_in_account(self, app):
         register_menu_section("help", "Help", 600, audience="everyone")
