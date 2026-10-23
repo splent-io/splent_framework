@@ -20,7 +20,9 @@ can reach the port.
 
 ``/readyz`` runs every check registered with
 :func:`register_readiness_check`. The framework registers ``database``
-(``SELECT 1``) when the app has one, and the task executor registers
+(``SELECT 1``) when the app has one, ``sessions`` when the session store
+the session feature installed answers a ping (Redis: every page reads the
+session, so with it down nothing works), and the task executor registers
 ``tasks`` when it queues work in Redis. A feature registers its own
 service in ``init_feature``::
 
@@ -100,6 +102,23 @@ def _database_check():
 
     db.session.execute(text("SELECT 1"))
     return True
+
+
+def _session_store_check(app):
+    """A ping of the session store, when its client answers one.
+
+    Flask-Session keeps the client of a Redis store as ``client``. A store
+    that answers no ping (the filesystem) has nothing to check here.
+    """
+    client = getattr(getattr(app, "session_interface", None), "client", None)
+    ping = getattr(client, "ping", None)
+    if not callable(ping):
+        return None
+
+    def sessions():
+        return bool(ping())
+
+    return sessions
 
 
 def _setting(app, key: str, default):
@@ -198,10 +217,12 @@ class HealthManager:
         ready_path = _path(app, READY_PATH_KEY, DEFAULT_READY_PATH)
         if health_path is None and ready_path is None:
             return None
+        checks = app.extensions.setdefault(CHECKS_KEY, {})
         if "sqlalchemy" in app.extensions:
-            app.extensions.setdefault(CHECKS_KEY, {}).setdefault(
-                "database", _database_check
-            )
+            checks.setdefault("database", _database_check)
+        sessions = _session_store_check(app)
+        if sessions is not None:
+            checks.setdefault("sessions", sessions)
         taken = {rule.rule for rule in app.url_map.iter_rules()}
         for path in (health_path, ready_path):
             if path in taken:

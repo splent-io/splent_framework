@@ -79,9 +79,10 @@ the whole app, so a probe opens no session, sets no cookie, runs no
 feature's hook and is never subject to CSRF. Which check failed, and why,
 goes to the log and not into the response.
 
-The framework checks the database (`SELECT 1`), and the task executor
-checks its Redis in `rq` mode. A feature adds its own service from
-`init_feature`:
+The framework checks the database (`SELECT 1`), the session store when
+it answers a ping (the Redis of splent_feature_session_redis: with it down
+every page fails), and the task executor checks its Redis in `rq` mode. A
+feature adds its own service from `init_feature`:
 
 ```python
 from splent_framework.health import register_readiness_check

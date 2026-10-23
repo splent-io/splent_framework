@@ -108,6 +108,42 @@ def test_without_a_database_there_is_nothing_to_check(tmp_path):
     assert _get(app, "/readyz").status_code == 200
 
 
+class _Store:
+    def __init__(self, up=True):
+        self.up = up
+
+    def ping(self):
+        if not self.up:
+            raise ConnectionError("Connection refused")
+        return True
+
+
+def test_readyz_checks_a_session_store_that_answers_a_ping(tmp_path):
+    # With the Redis of the sessions down every page fails, and /readyz
+    # said ok, so a deployment would not roll back.
+    from flask.sessions import SecureCookieSessionInterface
+
+    app = _app(tmp_path)
+    store = _Store()
+    # Its own interface: Flask's default one is shared by every app.
+    app.session_interface = SecureCookieSessionInterface()
+    app.session_interface.client = store
+    HealthManager.init_app(app)
+
+    assert _get(app, "/readyz").status_code == 200
+    store.up = False
+    assert _get(app, "/readyz").status_code == 503
+
+
+def test_a_session_store_without_a_ping_adds_no_check(tmp_path):
+    from splent_framework.health import readiness_checks
+
+    app = _app(tmp_path)
+    HealthManager.init_app(app)
+
+    assert set(readiness_checks(app)) == {"database"}
+
+
 def test_a_hung_check_answers_503_in_time_and_does_not_pile_up(tmp_path):
     app = _app(tmp_path, with_db=False, **{READY_TIMEOUT_KEY: "0.05"})
     release = threading.Event()
