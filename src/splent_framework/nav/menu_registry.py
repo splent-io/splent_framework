@@ -372,9 +372,9 @@ def layout_menu(app=None) -> dict:
 def unknown_menu_keys(app=None, layout=None) -> list:
     """The keys the product's hide and order name that no entry has.
 
-    Checked against both menus, so call it once every feature has loaded
-    (``product:validate`` boots the app first). ``layout`` is a parsed
-    table; without it the app's config is read.
+    Checked against both menus, so call it on a built app, once every
+    feature has loaded: the entries exist only after their init_feature
+    ran. ``layout`` is a parsed table; without it the app's config is read.
     """
     if layout is None:
         layout = layout_menu(app)
