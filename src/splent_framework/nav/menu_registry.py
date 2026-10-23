@@ -23,7 +23,7 @@
 #
 #     [tool.splent.layout.menu]
 #     hide = ["explore"]
-#     order = { datasets = 10 }
+#     order = { team = 30 }
 #
 # FeatureManager reads that table at boot into app.config["SPLENT_LAYOUT_MENU"].
 #
