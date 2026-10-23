@@ -13,7 +13,8 @@ Covers:
 - the current entry: the longest endpoint prefix of the whole menu wins,
   and a match prefix without a dot is warned about once
 - badges: asked only for entries the account sees, once per request
-- labels: translated at render time, lazy strings and callables
+- labels: translated at render time, lazy strings and callables, and a
+  section without a heading
 - the product's [tool.splent.layout.menu]: hide, order, unknown keys
 - the user menu, and the Jinja globals that expose all of it
 """
@@ -765,6 +766,21 @@ class TestLabels:
         register_menu_item("profile", "Profile", endpoint="profile.edit")
         with serving(app, account="user"):
             assert [i["label"] for i in menu()] == ["Explore", "Profile"]
+
+    @pytest.mark.parametrize(
+        "label", ["", None, lambda: ""], ids=["empty", "none", "callable"]
+    )
+    @pytest.mark.parametrize("app_name", ["spanish_app", "app"])
+    def test_a_section_without_a_heading(self, request, app_name, label):
+        # gettext("") answers with the header of the catalog, and str(None)
+        # is "None": neither may reach the sidebar as a heading.
+        served = request.getfixturevalue(app_name)
+        register_menu_section("quiet", label, 150)
+        register_menu_item(
+            "explore", "Explore", endpoint="explore.index", section="quiet"
+        )
+        with serving(served, account="user"):
+            assert [(s["key"], s["label"]) for s in menu_sections()] == [("quiet", "")]
 
 
 # ---------------------------------------------------------------------------
