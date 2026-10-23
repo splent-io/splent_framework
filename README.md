@@ -116,7 +116,9 @@ own. A `key` merges the run into a run of the same task and key that has
 not started yet. A failed attempt is retried up to the task's `retries`
 (at most 10), waiting `backoff` seconds (10) and twice as long each time
 after. Arguments must be JSON values in every mode, and a task must do no
-harm when it runs twice.
+harm when it runs twice. The mode is read once, when the app is built: a
+command or a seeder that needs the work done before it exits calls the
+task, which is still a plain function, or `wait()` in thread mode.
 
 | Variable | Default | What it does |
 | --- | --- | --- |

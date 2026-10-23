@@ -296,8 +296,8 @@ class TestingConfig(Config):
     def __init__(self):
         super().__init__()
         # Tests run their tasks in the caller, whatever the .env they share
-        # with development says; a test that wants another mode sets
-        # app.config["TASKS_MODE"] itself.
+        # with development says. The mode is read once, when the app is
+        # built, so a test that wants another one builds its own app.
         self.TASKS_MODE = "sync"
         self.environment_values.pop("TASKS_MODE", None)
         self.SQLALCHEMY_DATABASE_URI = _build_db_uri(
