@@ -37,6 +37,7 @@ from splent_framework.managers.security_headers_manager import SecurityHeadersMa
 from splent_framework.managers.static_cache_manager import StaticCacheManager
 from splent_framework.managers.config_manager import resolve_config_name
 from splent_framework.configuration.default_config import operator_settings
+from splent_framework.configuration.layers import ENVIRONMENT
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +53,12 @@ def apply_operator_settings(app, config_name: str | None = None) -> None:
     trace = app.extensions.setdefault("splent_config_trace", {})
     for key, value in operator_settings(production).items():
         app.config[key] = value
-        trace[key] = {"value": value, "source": "operator environment", "action": "set"}
+        trace[key] = {
+            "value": value,
+            "source": "operator environment",
+            "layer": ENVIRONMENT,
+            "action": "set",
+        }
 
 
 # Initialisation pipeline. Order matters.

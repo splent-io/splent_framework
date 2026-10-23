@@ -760,6 +760,7 @@ class FeatureManager:
         trace[LAYOUT_MENU_CONFIG] = {
             "value": value,
             "source": "product pyproject ([tool.splent.layout.menu])",
+            "layer": "product",
             "action": "set",
         }
 

@@ -25,6 +25,8 @@ from dataclasses import dataclass
 
 from flask import Blueprint
 
+from splent_framework.configuration import layers
+
 logger = logging.getLogger(__name__)
 
 # Conventional submodules attempted on every feature package
@@ -503,16 +505,43 @@ class FeatureIntegrator:
             raise FeatureError(f"{import_name}.config lacks inject_config(app)")
 
     def _trace_config_changes(self, snapshot: dict, source: str) -> None:
-        """Record which config keys were added or changed by *source*."""
+        """Record which config keys *source* added or changed, and undo a
+        change that a stronger layer had already decided.
+
+        A feature's value is its default, or the environment when a
+        variable named like the key is set (configuration/layers.py). It
+        does not replace what the product's config.py chose unless it came
+        from the environment: default < product < environment.
+        """
         trace = self._app.extensions.setdefault("splent_config_trace", {})
-        for key, value in self._app.config.items():
+        for key, value in list(self._app.config.items()):
             if not key.isupper():
                 continue
+            if key in snapshot and snapshot[key] == value:
+                continue
+            env = layers.from_environment(key)
+            layer = layers.ENVIRONMENT if env else layers.FEATURE
+            prev = trace.get(key)
+            prev_layer = layers.layer_of(prev)
             if key not in snapshot:
-                trace[key] = {"value": value, "source": source, "action": "added"}
-            elif snapshot[key] != value and key not in trace:
-                # Nobody set the key before: the product config and every
-                # earlier feature are traced, so the old value is a default
+                trace[key] = {
+                    "value": value,
+                    "source": source,
+                    "layer": layer,
+                    "action": "added",
+                }
+            elif layers.rank(layer) < layers.rank(prev_layer):
+                # The product chose this key and the feature only brought its
+                # default: the product's value stays.
+                self._app.config[key] = snapshot[key]
+                trace[key] = {
+                    **prev,
+                    "action": "kept",
+                    "overruled_source": source,
+                    "overruled_value": value,
+                }
+            elif prev_layer in (None, layers.FRAMEWORK):
+                # Nobody chose the key before, so the old value is a default
                 # from Flask or the framework (Flask ships SESSION_COOKIE_NAME
                 # = "session"). Configuring a default is not a conflict, and
                 # reporting it as one made check:product warn on every
@@ -520,15 +549,17 @@ class FeatureIntegrator:
                 trace[key] = {
                     "value": value,
                     "source": source,
+                    "layer": layer,
                     "action": "added",
                     "prev_value": snapshot[key],
                 }
-            elif snapshot[key] != value:
+            else:
                 trace[key] = {
                     "value": value,
                     "source": source,
+                    "layer": layer,
                     "action": "overwritten",
-                    "prev_source": trace[key]["source"],
+                    "prev_source": prev["source"],
                     "prev_value": snapshot[key],
                 }
 

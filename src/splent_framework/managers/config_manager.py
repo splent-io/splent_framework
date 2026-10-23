@@ -2,6 +2,13 @@ import importlib
 import logging
 import os
 
+from splent_framework.configuration.layers import (
+    FRAMEWORK,
+    PRODUCT,
+    PRODUCT_VALUES,
+    product_declared_keys,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -106,12 +113,26 @@ class ConfigManager:
 
         self.app.config.from_mapping(config_data)
 
+        # The keys the product's own classes set, as opposed to the ones
+        # they inherit. Those beat a feature's default later on
+        # (configuration/layers.py), so their values are kept aside.
+        declared = (
+            set()
+            if source == "framework default"
+            else product_declared_keys(config_class, config_instance)
+        )
+        self.app.extensions[PRODUCT_VALUES] = {
+            key: config_data[key] for key in declared if key in config_data
+        }
+
         # Trace: mark every key with where it came from, the product's
-        # config.py or the framework defaults it fell back to.
+        # config.py or the framework defaults it inherits or fell back to.
         trace = self.app.extensions.setdefault("splent_config_trace", {})
         for key, value in config_data.items():
+            mine = key in declared
             trace[key] = {
                 "value": value,
-                "source": source,
+                "source": source if mine else "framework default",
+                "layer": PRODUCT if mine else FRAMEWORK,
                 "action": "set",
             }

@@ -10,6 +10,24 @@ from splent_framework import create_splent_app
 app = create_splent_app(__name__, config_name="development")
 ```
 
+## Configuration order
+
+A key can be set by four layers, and the stronger one wins whatever order
+the code runs in: the framework's defaults, then a feature's
+`inject_config`, then the keys the product's `config.py` sets itself, then
+the environment (a variable named like the key, and the operator settings
+below). Before, a feature's default replaced what the product's `config.py`
+chose, because the features load after it. Every key is traced in
+`app.extensions["splent_config_trace"]` with its `layer`, and a value that
+held against a weaker one carries `"action": "kept"` and the value it
+overruled. `product:config` shows the trace.
+
+In development `product:env --merge` writes every feature's declared
+default into the product's `.env`, so there the environment wins over
+`config.py` for any key a feature declares. A product decides a feature's
+key in its own `[tool.splent.config]`, which that merge puts above the
+feature's; `config.py` is for keys no feature reads from the environment.
+
 ## Production defaults
 
 A product built with `create_splent_app` gets these without any code. Each

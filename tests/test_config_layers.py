@@ -1,0 +1,205 @@
+"""default < product < environment, from the product's config.py to a feature.
+
+The features load after the product's config, so a feature's inject_config
+replaced whatever the product's config.py had chosen for the same key, and
+the trace said "product" for every key the product's class inherited from
+the framework. Now only the keys the product's classes set themselves are
+the product's, they beat a feature's default, and a variable in the
+environment beats them both.
+"""
+
+import sys
+import textwrap
+import types
+import uuid
+
+import pytest
+from flask import Flask
+
+from splent_framework.configuration import layers
+from splent_framework.configuration.default_config import (
+    DevelopmentConfig,
+    ProductionConfig,
+)
+from splent_framework.managers.config_manager import ConfigManager
+from splent_framework.managers.feature_loader import FeatureIntegrator
+
+
+class TestProductDeclaredKeys:
+    def test_only_what_the_product_class_sets(self):
+        class Product(DevelopmentConfig):
+            SITE_NAME = "Shop"
+
+        keys = layers.product_declared_keys(Product, Product())
+        assert keys == {"SITE_NAME"}
+
+    def test_a_parent_class_of_the_product_counts_too(self):
+        class Base(DevelopmentConfig):
+            SITE_NAME = "Shop"
+
+        class Product(Base):
+            DEBUG_TB = False
+
+        assert layers.product_declared_keys(Product, Product()) == {
+            "SITE_NAME",
+            "DEBUG_TB",
+        }
+
+    def test_what_its_init_changes_counts_and_what_the_framework_fills_does_not(
+        self, monkeypatch
+    ):
+        monkeypatch.delenv("TIMEZONE", raising=False)
+
+        class Product(DevelopmentConfig):
+            def __init__(self):
+                super().__init__()
+                self.TIMEZONE = "UTC"
+                self.BABEL_DEFAULT_LOCALE = self.BABEL_DEFAULT_LOCALE
+
+        keys = layers.product_declared_keys(Product, Product())
+        assert "TIMEZONE" in keys
+        assert "BABEL_DEFAULT_LOCALE" not in keys
+        assert "SQLALCHEMY_DATABASE_URI" not in keys
+
+    def test_a_product_whose_base_cannot_be_built_alone(self, monkeypatch):
+        monkeypatch.setenv("SECRET_KEY", "k" * 48)
+
+        class Product(ProductionConfig):
+            def __init__(self):
+                self.SECRET_KEY = "s" * 48
+
+        instance = Product()
+        monkeypatch.delenv("SECRET_KEY")
+        assert "SECRET_KEY" in layers.product_declared_keys(Product, instance)
+
+    def test_a_config_that_does_not_inherit_from_the_framework(self):
+        class Standalone:
+            SITE_NAME = "Shop"
+
+        assert layers.product_declared_keys(Standalone, Standalone()) == {"SITE_NAME"}
+
+
+@pytest.fixture
+def product(tmp_path, monkeypatch):
+    name = f"layers_product_{uuid.uuid4().hex[:8]}"
+    pkg = tmp_path / name
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("")
+    (pkg / "config.py").write_text(
+        textwrap.dedent(
+            """
+        from splent_framework.configuration.default_config import (
+            DevelopmentConfig as _Dev,
+        )
+
+
+        class DevelopmentConfig(_Dev):
+            SHOP_PAGE_SIZE = 50
+            SHOP_TITLE = "Our shop"
+        """
+        )
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setenv("SPLENT_APP", name)
+    for key in ("SHOP_PAGE_SIZE", "SHOP_TITLE", "SHOP_CURRENCY"):
+        monkeypatch.delenv(key, raising=False)
+    yield name
+    for mod in [m for m in sys.modules if m == name or m.startswith(name + ".")]:
+        sys.modules.pop(mod, None)
+
+
+def _feature(name, inject):
+    package = types.ModuleType(name)
+    package.__path__ = []
+    config = types.ModuleType(f"{name}.config")
+    config.inject_config = inject
+    sys.modules[name] = package
+    sys.modules[f"{name}.config"] = config
+    return name
+
+
+@pytest.fixture(autouse=True)
+def _clean_features():
+    yield
+    for name in list(sys.modules):
+        if name.startswith("layers_feature_"):
+            del sys.modules[name]
+
+
+def _shop_feature(app):
+    import os
+
+    app.config.update(
+        {
+            "SHOP_PAGE_SIZE": int(os.getenv("SHOP_PAGE_SIZE", "20")),
+            "SHOP_TITLE": os.getenv("SHOP_TITLE", "Shop"),
+            "SHOP_CURRENCY": os.getenv("SHOP_CURRENCY", "EUR"),
+        }
+    )
+
+
+def _boot():
+    app = Flask(__name__)
+    ConfigManager.init_app(app, "development")
+    FeatureIntegrator(app, strict=False)._inject_config(
+        _feature("layers_feature_shop", _shop_feature)
+    )
+    return app, app.extensions["splent_config_trace"]
+
+
+def test_the_product_beats_the_feature_default(product):
+    app, trace = _boot()
+
+    assert app.config["SHOP_PAGE_SIZE"] == 50
+    assert app.config["SHOP_TITLE"] == "Our shop"
+    assert trace["SHOP_PAGE_SIZE"]["action"] == "kept"
+    assert trace["SHOP_PAGE_SIZE"]["layer"] == "product"
+    assert trace["SHOP_PAGE_SIZE"]["overruled_value"] == 20
+    # What the product says nothing about is the feature's.
+    assert app.config["SHOP_CURRENCY"] == "EUR"
+    assert trace["SHOP_CURRENCY"]["layer"] == "feature"
+
+
+def test_the_environment_beats_the_product(product, monkeypatch):
+    monkeypatch.setenv("SHOP_PAGE_SIZE", "10")
+    monkeypatch.setenv("SHOP_CURRENCY", "USD")
+    app, trace = _boot()
+
+    assert app.config["SHOP_PAGE_SIZE"] == 10
+    assert trace["SHOP_PAGE_SIZE"]["layer"] == "environment"
+    assert trace["SHOP_PAGE_SIZE"]["prev_source"] == f"product ({product})"
+    assert app.config["SHOP_CURRENCY"] == "USD"
+    assert trace["SHOP_CURRENCY"]["layer"] == "environment"
+    # The key the environment left alone keeps the product's value.
+    assert app.config["SHOP_TITLE"] == "Our shop"
+
+
+def test_inherited_keys_are_traced_as_the_framework_s(product):
+    app, trace = _boot()
+
+    assert trace["SECRET_KEY"]["source"] == "framework default"
+    assert trace["SECRET_KEY"]["layer"] == "framework"
+    assert trace["SHOP_TITLE"]["source"] == f"product ({product})"
+    assert app.extensions[layers.PRODUCT_VALUES] == {
+        "SHOP_PAGE_SIZE": 50,
+        "SHOP_TITLE": "Our shop",
+    }
+
+
+def test_a_later_feature_cannot_undo_the_product_either(product):
+    app, _ = _boot()
+    FeatureIntegrator(app, strict=False)._inject_config(
+        _feature(
+            "layers_feature_theme", lambda app: app.config.update(SHOP_TITLE="Theme")
+        )
+    )
+
+    assert app.config["SHOP_TITLE"] == "Our shop"
+
+
+def test_layer_of_reads_entries_without_a_layer():
+    assert layers.layer_of({"source": "framework default"}) == "framework"
+    assert layers.layer_of({"source": "product (shop)"}) == "product"
+    assert layers.layer_of({"source": "operator environment"}) == "environment"
+    assert layers.layer_of({"source": "splent_io.splent_feature_x"}) == "feature"
+    assert layers.layer_of(None) is None
