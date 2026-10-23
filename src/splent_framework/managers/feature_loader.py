@@ -554,7 +554,7 @@ class FeatureIntegrator:
                     "prev_value": snapshot[key],
                 }
             else:
-                trace[key] = {
+                entry = {
                     "value": value,
                     "source": source,
                     "layer": layer,
@@ -562,6 +562,9 @@ class FeatureIntegrator:
                     "prev_source": prev["source"],
                     "prev_value": snapshot[key],
                 }
+                if layer == layers.ENVIRONMENT:
+                    entry = layers.carry_drift(entry, prev)
+                trace[key] = entry
 
     def _call_init(self, module, import_name: str) -> None:
         if hasattr(module, "init_feature"):

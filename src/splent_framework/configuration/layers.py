@@ -22,6 +22,12 @@ chosen in its ``config.py``. Every key is traced in
 ``app.extensions["splent_config_trace"]`` with its ``layer``, and a value
 a stronger layer kept carries the one it overruled.
 
+The environment winning over the product is accepted but marked as drift
+(01 §5.2 P3): the entry carries ``"drift": True`` and, in
+``overruled_source`` and ``overruled_value``, what the product had chosen.
+Before, the trace of such a key said only that the environment set it, and
+the product's value was nowhere.
+
 A feature value counts as the environment when a variable named like the
 key is set and not blank, since that is what ``inject_config`` reads. In
 development ``product:env --merge`` writes every feature's declared default
@@ -45,7 +51,9 @@ FRAMEWORK_CONFIG_MODULE = "splent_framework.configuration.default_config"
 #: Where ConfigManager keeps the values the product's config.py chose.
 PRODUCT_VALUES = "splent_product_config"
 
-_MISSING = object()
+#: What :func:`product_value` answers for a key no class of the product sets.
+MISSING = object()
+_MISSING = MISSING
 
 
 def from_environment(key: str) -> bool:
@@ -114,3 +122,40 @@ def product_declared_keys(config_class: type, instance) -> set[str]:
         if key.isupper() and reference.get(key, _MISSING) != value:
             keys.add(key)
     return keys
+
+
+def product_value(config_class: type, key: str):
+    """The value a class of the product gives ``key``, or :data:`MISSING`.
+
+    The class attribute, which a variable of the same name hides once the
+    framework's ``__init__`` has read it.
+    """
+    for klass in config_class.__mro__:
+        if klass is object or klass.__module__ == FRAMEWORK_CONFIG_MODULE:
+            continue
+        if key in vars(klass):
+            return vars(klass)[key]
+    return MISSING
+
+
+def drift(entry: dict, source: str, value) -> dict:
+    """``entry``, a value from the environment, marked as drift from the
+    ``value`` that ``source`` (the product) had chosen."""
+    return {
+        **entry,
+        "drift": True,
+        "overruled_source": source,
+        "overruled_value": value,
+    }
+
+
+def carry_drift(entry: dict, previous: dict | None) -> dict:
+    """``entry``, a value from the environment that replaces ``previous``,
+    marked as drift if ``previous`` was the product's or already was."""
+    if not previous:
+        return entry
+    if previous.get("drift"):
+        return drift(entry, previous["overruled_source"], previous["overruled_value"])
+    if layer_of(previous) == PRODUCT and previous.get("value") != entry["value"]:
+        return drift(entry, previous.get("source"), previous.get("value"))
+    return entry

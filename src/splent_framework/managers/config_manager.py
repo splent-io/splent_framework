@@ -5,9 +5,12 @@ import os
 from splent_framework.configuration.layers import (
     ENVIRONMENT,
     FRAMEWORK,
+    MISSING,
     PRODUCT,
     PRODUCT_VALUES,
+    drift,
     product_declared_keys,
+    product_value,
 )
 
 logger = logging.getLogger(__name__)
@@ -116,32 +119,48 @@ class ConfigManager:
 
         # The keys the product's own classes set, as opposed to the ones
         # they inherit. Those beat a feature's default later on
-        # (configuration/layers.py), so their values are kept aside.
+        # (configuration/layers.py), so their values are kept aside: the
+        # product's own, also when a variable replaced it.
         declared = (
             set()
             if source == "framework default"
             else product_declared_keys(config_class, config_instance)
         )
-        self.app.extensions[PRODUCT_VALUES] = {
-            key: config_data[key] for key in declared if key in config_data
-        }
+        from_env = getattr(config_instance, "environment_values", None) or {}
+
+        def taken_from_env(key, value):
+            return key in from_env and from_env[key] == value
+
+        chosen = {}
+        for key in declared:
+            if key not in config_data:
+                continue
+            value = config_data[key]
+            if taken_from_env(key, value):
+                own = product_value(config_class, key)
+                value = value if own is MISSING else own
+            chosen[key] = value
+        self.app.extensions[PRODUCT_VALUES] = chosen
 
         # Trace: mark every key with where it came from, the product's
         # config.py or the framework defaults it inherits or fell back to,
         # unless the framework's config took it from a variable of the
-        # same name and nothing changed it after: then the environment.
-        from_env = getattr(config_instance, "environment_values", None) or {}
+        # same name and nothing changed it after: then the environment,
+        # marked as drift when it replaced what the product chose.
         trace = self.app.extensions.setdefault("splent_config_trace", {})
         for key, value in config_data.items():
-            if key in from_env and from_env[key] == value:
+            if taken_from_env(key, value):
                 origin, layer = "operator environment", ENVIRONMENT
             elif key in declared:
                 origin, layer = source, PRODUCT
             else:
                 origin, layer = "framework default", FRAMEWORK
-            trace[key] = {
+            entry = {
                 "value": value,
                 "source": origin,
                 "layer": layer,
                 "action": "set",
             }
+            if layer == ENVIRONMENT and key in chosen and chosen[key] != value:
+                entry = drift(entry, source, chosen[key])
+            trace[key] = entry

@@ -39,7 +39,7 @@ from splent_framework.managers.health_manager import HealthManager
 from splent_framework.managers.task_manager import TaskManager
 from splent_framework.managers.config_manager import resolve_config_name
 from splent_framework.configuration.default_config import operator_settings
-from splent_framework.configuration.layers import ENVIRONMENT
+from splent_framework.configuration.layers import ENVIRONMENT, carry_drift
 
 logger = logging.getLogger(__name__)
 
@@ -49,18 +49,20 @@ def apply_operator_settings(app, config_name: str | None = None) -> None:
 
     A feature's inject_config runs after the product's config, so without
     this a feature that raises MAX_CONTENT_LENGTH or sets the cookie flags
-    would silently overrule what the deployment's .env says.
+    would silently overrule what the deployment's .env says. A value that
+    replaces the product's keeps it in the trace, as drift.
     """
     production = resolve_config_name(config_name) == "production"
     trace = app.extensions.setdefault("splent_config_trace", {})
     for key, value in operator_settings(production).items():
         app.config[key] = value
-        trace[key] = {
+        entry = {
             "value": value,
             "source": "operator environment",
             "layer": ENVIRONMENT,
             "action": "set",
         }
+        trace[key] = carry_drift(entry, trace.get(key))
 
 
 # Initialisation pipeline. Order matters.

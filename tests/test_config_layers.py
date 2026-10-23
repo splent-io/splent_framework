@@ -168,6 +168,11 @@ def test_the_environment_beats_the_product(product, monkeypatch):
     assert app.config["SHOP_PAGE_SIZE"] == 10
     assert trace["SHOP_PAGE_SIZE"]["layer"] == "environment"
     assert trace["SHOP_PAGE_SIZE"]["prev_source"] == f"product ({product})"
+    # Accepted, and marked as drift from what the product chose.
+    assert trace["SHOP_PAGE_SIZE"]["drift"] is True
+    assert trace["SHOP_PAGE_SIZE"]["overruled_source"] == f"product ({product})"
+    assert trace["SHOP_PAGE_SIZE"]["overruled_value"] == 50
+    assert "drift" not in trace["SHOP_CURRENCY"]
     assert app.config["SHOP_CURRENCY"] == "USD"
     assert trace["SHOP_CURRENCY"]["layer"] == "environment"
     # The key the environment left alone keeps the product's value.
@@ -382,3 +387,63 @@ def test_the_environment_still_beats_the_product_s_languages(tmp_path, monkeypat
     assert app.config["BABEL_NEGOTIATE_FROM_HEADER"] is False
     for key in _LOCALE_KEYS:
         assert trace[key]["layer"] == "environment", key
+
+
+def test_the_environment_over_the_product_is_drift_to_the_end(tmp_path, monkeypatch):
+    # The trace said only "operator environment, set", and the value the
+    # product had chosen was nowhere (01 §5.2 P3 asks for it as drift).
+    from splent_framework.app_factory import apply_operator_settings
+
+    monkeypatch.setenv("TASKS_MODE", "thread")
+    monkeypatch.setenv("MAX_CONTENT_LENGTH", "2M")
+    monkeypatch.setenv("SESSION_COOKIE_SAMESITE", "lax")
+    monkeypatch.delenv("TIMEZONE", raising=False)
+    name = _product_with(
+        tmp_path,
+        monkeypatch,
+        """
+        class DevelopmentConfig(_Dev):
+            TASKS_MODE = "rq"
+            MAX_CONTENT_LENGTH = 1024
+            SESSION_COOKIE_SAMESITE = "Strict"
+            TIMEZONE = "UTC"
+        """,
+    )
+    app, trace = _load(name)
+    apply_operator_settings(app, "development")
+
+    product = f"product ({name})"
+    expected = {
+        "TASKS_MODE": ("thread", "rq"),
+        "MAX_CONTENT_LENGTH": (2 * 1024 * 1024, 1024),
+        "SESSION_COOKIE_SAMESITE": ("Lax", "Strict"),
+    }
+    for key, (value, chosen) in expected.items():
+        entry = trace[key]
+        assert app.config[key] == value, key
+        assert entry["layer"] == "environment", key
+        assert entry["drift"] is True, key
+        assert entry["overruled_source"] == product, key
+        assert entry["overruled_value"] == chosen, key
+        assert app.extensions[layers.PRODUCT_VALUES][key] == chosen, key
+    # What the environment left alone is the product's, with no drift.
+    assert trace["TIMEZONE"]["layer"] == "product"
+    assert "drift" not in trace["TIMEZONE"]
+
+
+def test_the_environment_that_agrees_with_the_product_is_no_drift(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("TASKS_MODE", "rq")
+    name = _product_with(
+        tmp_path,
+        monkeypatch,
+        """
+        class DevelopmentConfig(_Dev):
+            TASKS_MODE = "rq"
+        """,
+    )
+    _, trace = _load(name)
+
+    assert trace["TASKS_MODE"]["layer"] == "environment"
+    assert "drift" not in trace["TASKS_MODE"]
