@@ -63,6 +63,31 @@ an hour (`SQLALCHEMY_ENGINE_OPTIONS`), so a database restart or MariaDB's
 eight hour `wait_timeout` never reaches a visitor as a 500. A product changes
 them in its `config.py`.
 
+## Health probes
+
+`GET /healthz` answers `{"status": "ok"}` while the process is alive, and
+`GET /readyz` answers the same once every readiness check passes, or 503
+with `{"status": "unavailable"}`. Both are answered by a middleware around
+the whole app, so a probe opens no session, sets no cookie, runs no
+feature's hook and is never subject to CSRF. Which check failed, and why,
+goes to the log and not into the response.
+
+The framework checks the database (`SELECT 1`), and the task executor
+checks its Redis in `rq` mode. A feature adds its own service from
+`init_feature`:
+
+```python
+from splent_framework.health import register_readiness_check
+
+register_readiness_check("search", lambda: client.ping(), app)
+```
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `SPLENT_HEALTH_PATH` | `/healthz` | Where the liveness probe answers. `off` turns it off. |
+| `SPLENT_READY_PATH` | `/readyz` | Where the readiness probe answers. `off` turns it off. |
+| `SPLENT_READY_TIMEOUT` | `3` | Seconds the checks may take before the probe answers 503. While a slow check is still running, the next probes answer 503 at once. |
+
 ## Requirements
 
 - Python 3.13+

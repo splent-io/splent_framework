@@ -35,6 +35,7 @@ from splent_framework.managers.proxy_manager import ProxyManager
 from splent_framework.managers.cookie_security_manager import CookieSecurityManager
 from splent_framework.managers.security_headers_manager import SecurityHeadersManager
 from splent_framework.managers.static_cache_manager import StaticCacheManager
+from splent_framework.managers.health_manager import HealthManager
 from splent_framework.managers.config_manager import resolve_config_name
 from splent_framework.configuration.default_config import operator_settings
 from splent_framework.configuration.layers import ENVIRONMENT
@@ -124,6 +125,9 @@ _PIPELINE = [
     # defaults (SameSite, HttpOnly) come from Config already; its fallback
     # only matters for a product config that does not inherit from it.
     ("csrf", lambda app, **kw: CSRFManager(app)),
+    # The very last, so its middleware wraps every other one and a probe
+    # reaches neither a feature's hook nor the session (health_manager.py).
+    ("health", lambda app, **kw: HealthManager.init_app(app)),
 ]
 
 

@@ -31,6 +31,7 @@ DOCUMENTED_SEQUENCE = [
     "operator_settings",
     "cookie_policy",
     "csrf",
+    "health",
 ]
 
 

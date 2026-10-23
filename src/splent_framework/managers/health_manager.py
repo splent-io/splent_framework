@@ -1,0 +1,218 @@
+"""Liveness and readiness probes: ``/healthz`` and ``/readyz``.
+
+A deployment needs to ask two questions of a container. Is the process
+alive (``/healthz``), and can it serve, with the database and the services
+the product declares reachable (``/readyz``). autodeploy migrates, waits
+for ``/readyz`` and rolls back when it never says yes. Until now the only
+probe was ``GET /`` below 500, which a broken database answered with a
+200 from a cached page and a healthy app answered with a 500 when the home
+page had a bug.
+
+Both are answered by a WSGI middleware wrapped around the whole app, the
+last step of the factory. A probe therefore runs no feature's
+before-request hook, opens no session, sets no cookie and is never subject
+to CSRF, and a feature that redirects every request (a setup wizard, a
+maintenance page) cannot make the process look dead. GET and HEAD only.
+
+The body says ``{"status": "ok"}`` or ``{"status": "unavailable"}`` and
+nothing else: which check failed and why goes to the log, not to whoever
+can reach the port.
+
+``/readyz`` runs every check registered with
+:func:`register_readiness_check`. The framework registers ``database``
+(``SELECT 1``) when the app has one, and the task executor registers
+``tasks`` when it queues work in Redis. A feature registers its own
+service in ``init_feature``::
+
+    from splent_framework.health import register_readiness_check
+
+    register_readiness_check("search", lambda: client.ping(), app)
+
+A check is ready when it returns anything but False and raises nothing.
+The checks run in an app context, in a thread of their own, and a probe
+that has not finished in ``SPLENT_READY_TIMEOUT`` seconds (3 by default)
+answers 503. While a slow check is still running, the next probes answer
+503 at once instead of piling up more threads on the same hung service.
+
+Settings, read from the environment first and the product config second:
+
+``SPLENT_HEALTH_PATH``, ``SPLENT_READY_PATH``
+    Where the probes answer, ``/healthz`` and ``/readyz`` by default.
+    ``off`` turns one off.
+``SPLENT_READY_TIMEOUT``
+    Seconds a readiness probe may take.
+"""
+
+import json
+import logging
+import os
+import threading
+
+logger = logging.getLogger(__name__)
+
+HEALTH_PATH_KEY = "SPLENT_HEALTH_PATH"
+READY_PATH_KEY = "SPLENT_READY_PATH"
+READY_TIMEOUT_KEY = "SPLENT_READY_TIMEOUT"
+DEFAULT_HEALTH_PATH = "/healthz"
+DEFAULT_READY_PATH = "/readyz"
+DEFAULT_READY_TIMEOUT = 3.0
+
+CHECKS_KEY = "splent_readiness_checks"
+_OFF = {"off", "false", "0", "none"}
+
+
+def register_readiness_check(name: str, check, app=None) -> None:
+    """Make ``/readyz`` depend on ``check()``. A second call with the same
+    name replaces the first."""
+    if app is None:
+        from flask import current_app
+
+        app = current_app._get_current_object()
+    app.extensions.setdefault(CHECKS_KEY, {})[name] = check
+
+
+def readiness_checks(app) -> dict:
+    return dict(app.extensions.get(CHECKS_KEY, {}))
+
+
+def run_readiness_checks(app) -> list[str]:
+    """Run every check in an app context. Returns the names that failed."""
+    failed = []
+    with app.app_context():
+        for name, check in readiness_checks(app).items():
+            try:
+                ok = check() is not False
+            except Exception:
+                logger.warning("Readiness check %r failed.", name, exc_info=True)
+                ok = False
+            else:
+                if not ok:
+                    logger.warning("Readiness check %r said not ready.", name)
+            if not ok:
+                failed.append(name)
+    return failed
+
+
+def _database_check():
+    from sqlalchemy import text
+
+    from splent_framework.db import db
+
+    db.session.execute(text("SELECT 1"))
+    return True
+
+
+def _setting(app, key: str, default):
+    raw = (os.getenv(key) or "").strip()
+    if raw:
+        return raw
+    value = app.config.get(key)
+    return default if value in (None, "") else value
+
+
+def _path(app, key: str, default: str) -> str | None:
+    value = str(_setting(app, key, default)).strip()
+    if value.lower() in _OFF:
+        return None
+    return value if value.startswith("/") else f"/{value}"
+
+
+def _timeout(app) -> float:
+    raw = _setting(app, READY_TIMEOUT_KEY, DEFAULT_READY_TIMEOUT)
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        logger.warning(
+            "%s is %r, which is not a number of seconds. Using %s.",
+            READY_TIMEOUT_KEY,
+            raw,
+            DEFAULT_READY_TIMEOUT,
+        )
+        return DEFAULT_READY_TIMEOUT
+    return value if value > 0 else DEFAULT_READY_TIMEOUT
+
+
+class HealthMiddleware:
+    """Answers the two probes before the request reaches Flask."""
+
+    def __init__(self, app, wsgi_app, health_path, ready_path, timeout):
+        self.app = app
+        self.wsgi_app = wsgi_app
+        self.health_path = health_path
+        self.ready_path = ready_path
+        self.timeout = timeout
+        self._running = threading.Lock()
+
+    def __call__(self, environ, start_response):
+        path = environ.get("PATH_INFO") or "/"
+        if path == self.health_path:
+            return self._answer(environ, start_response, True)
+        if path == self.ready_path:
+            if environ.get("REQUEST_METHOD", "GET") not in ("GET", "HEAD"):
+                return self._answer(environ, start_response, None)
+            return self._answer(environ, start_response, self.ready())
+        return self.wsgi_app(environ, start_response)
+
+    def ready(self) -> bool:
+        if not self._running.acquire(blocking=False):
+            logger.warning("Readiness probe: the previous one is still running.")
+            return False
+        outcome = {}
+
+        def run():
+            try:
+                outcome["failed"] = run_readiness_checks(self.app)
+            finally:
+                self._running.release()
+
+        worker = threading.Thread(target=run, name="splent-readyz", daemon=True)
+        worker.start()
+        worker.join(self.timeout)
+        if worker.is_alive():
+            logger.warning(
+                "Readiness probe: the checks did not finish in %ss.", self.timeout
+            )
+            return False
+        return "failed" in outcome and not outcome["failed"]
+
+    @staticmethod
+    def _answer(environ, start_response, ok):
+        method = environ.get("REQUEST_METHOD", "GET")
+        headers = [("Cache-Control", "no-store")]
+        if ok is None or method not in ("GET", "HEAD"):
+            status, body = "405 METHOD NOT ALLOWED", b""
+            headers.append(("Allow", "GET, HEAD"))
+        else:
+            status = "200 OK" if ok else "503 SERVICE UNAVAILABLE"
+            body = json.dumps({"status": "ok" if ok else "unavailable"}).encode()
+            headers.append(("Content-Type", "application/json"))
+        headers.append(("Content-Length", str(len(body))))
+        start_response(status, headers)
+        return [b""] if method == "HEAD" else [body]
+
+
+class HealthManager:
+    @staticmethod
+    def init_app(app) -> HealthMiddleware | None:
+        health_path = _path(app, HEALTH_PATH_KEY, DEFAULT_HEALTH_PATH)
+        ready_path = _path(app, READY_PATH_KEY, DEFAULT_READY_PATH)
+        if health_path is None and ready_path is None:
+            return None
+        if "sqlalchemy" in app.extensions:
+            app.extensions.setdefault(CHECKS_KEY, {}).setdefault(
+                "database", _database_check
+            )
+        taken = {rule.rule for rule in app.url_map.iter_rules()}
+        for path in (health_path, ready_path):
+            if path in taken:
+                logger.warning(
+                    "A route of the app answers %s, and the health probe now "
+                    "answers it first. Move the route or set %s.",
+                    path,
+                    HEALTH_PATH_KEY if path == health_path else READY_PATH_KEY,
+                )
+        middleware = HealthMiddleware(
+            app, app.wsgi_app, health_path, ready_path, _timeout(app)
+        )
+        app.wsgi_app = middleware
+        return middleware
