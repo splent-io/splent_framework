@@ -23,8 +23,8 @@ change with it:
     stopped at its timeout: a run that takes longer is reported as
     ``overdue`` and logged.
 ``rq``
-    In an RQ queue on Redis (``TASKS_REDIS_URL``, or the ``REDIS_URL`` of
-    splent_feature_redis), drained by ``python -m
+    In an RQ queue on Redis (``TASKS_REDIS_URL``, or the
+    ``REDIS_TASKS_URL`` of splent_feature_redis), drained by ``python -m
     splent_framework.tasks.worker`` in a container of its own. The worker
     stops an attempt at its timeout and survives a restart of the web.
     Needs ``splent_framework[rq]``.

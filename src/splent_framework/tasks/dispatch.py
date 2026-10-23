@@ -69,8 +69,10 @@ class TaskSettings:
     ``TASKS_DEFAULT_TIMEOUT``
         Seconds an attempt may take when its task names none (180).
     ``TASKS_REDIS_URL``
-        The Redis of the rq queue. Empty takes ``REDIS_URL``, which
-        splent_feature_redis sets.
+        The Redis of the rq queue. Empty takes ``REDIS_TASKS_URL``, the
+        logical database splent_feature_redis keeps for tasks, and then
+        ``REDIS_URL``. Not the database of the sessions or of a cache: a
+        cache may be flushed, and queued work must not go with it.
     ``TASKS_QUEUE``
         The queue's name. Empty takes the product's name, so two products
         on one Redis keep their work apart.
@@ -97,6 +99,7 @@ class TaskSettings:
             )
         redis_url = (
             config.get("TASKS_REDIS_URL")
+            or config.get("REDIS_TASKS_URL")
             or config.get("REDIS_URL")
             or os.getenv("REDIS_URL")
             or ""

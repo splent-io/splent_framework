@@ -31,7 +31,7 @@ from splent_framework.tasks import (
     task,
     wait,
 )
-from splent_framework.tasks.dispatch import state_of
+from splent_framework.tasks.dispatch import TaskSettings, state_of
 
 # What the tasks below saw, keyed by test.
 SEEN: dict[str, list] = {}
@@ -196,6 +196,23 @@ class TestSettings:
         app.config["TASKS_MODE"] = "rq"
         with pytest.raises(RuntimeError, match="Redis"):
             TaskManager.init_app(app)
+
+    def test_the_queue_goes_to_the_tasks_database_of_the_redis_feature(
+        self, monkeypatch
+    ):
+        # splent_feature_redis keeps a logical database for tasks, apart
+        # from the sessions (0) and a cache that may be flushed.
+        monkeypatch.setenv("REDIS_URL", "redis://redis:6379")
+        app = Flask(__name__)
+        app.config.update(
+            REDIS_URL="redis://:pw@redis:6379",
+            REDIS_TASKS_URL="redis://:pw@redis:6379/1",
+        )
+        assert TaskSettings.of(app).redis_url == "redis://:pw@redis:6379/1"
+        app.config["TASKS_REDIS_URL"] = "redis://elsewhere:6379/5"
+        assert TaskSettings.of(app).redis_url == "redis://elsewhere:6379/5"
+        del app.config["TASKS_REDIS_URL"], app.config["REDIS_TASKS_URL"]
+        assert TaskSettings.of(app).redis_url == "redis://:pw@redis:6379"
 
     def test_a_number_that_is_not_one(self):
         app = Flask(__name__)
