@@ -23,12 +23,16 @@ browser refuses a SameSite=None cookie that is not Secure, so
 :meth:`CookieSecurityManager.check_samesite` warns at start whenever one
 may go out without it. None also gives up the browser's own defence
 against cross-site writes, so every endpoint a session reaches has to keep
-its CSRF token.
+its CSRF token: :meth:`CookieSecurityManager.watch_csrf_exemptions` names
+every view exempt from CSRF while a cookie is SameSite=None, at start and
+whenever a feature exempts one later.
 """
 
 import logging
 
-from flask import current_app, has_request_context, request
+from flask import Blueprint, current_app, has_request_context, request
+
+from splent_framework.managers.csrf_manager import _view_identifier
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +119,74 @@ class CookieSecurityManager:
                 "The %s cookie is SameSite=None without Secure: %s.", label, why
             )
             warned.append(prefix)
+        CookieSecurityManager.watch_csrf_exemptions(app)
         return warned
+
+    @staticmethod
+    def watch_csrf_exemptions(app) -> list[str]:
+        """Warn about the views outside CSRF while a cookie is SameSite=None.
+
+        Under Lax a browser leaves the session off a POST from another
+        site, so a view exempt from CSRF that also accepts the session
+        (dataset's upload) cannot be posted to as the user from elsewhere.
+        Under None it can. The views exempt now are named here, and a view
+        exempted later (dataset exempts its API on the first request) is
+        named when it is. Returns the names warned about now.
+        """
+        relaxed = [
+            label
+            for prefix, label in (("SESSION", "session"), ("REMEMBER", "remember-me"))
+            if str(app.config.get(f"{prefix}_COOKIE_SAMESITE") or "").lower() == "none"
+        ]
+        if not relaxed:
+            return []
+        cookies = " and ".join(relaxed)
+        csrf = app.extensions.get("splent_csrf")
+        if csrf is None:
+            if not app.config.get("WTF_CSRF_ENABLED", True) and not app.config.get(
+                "TESTING"
+            ):
+                logger.warning(
+                    "The %s cookie is SameSite=None and CSRF protection is off "
+                    "(WTF_CSRF_ENABLED), so a page on any site can post every "
+                    "form as the signed-in user.",
+                    cookies,
+                )
+            return []
+
+        def warn(name):
+            logger.warning(
+                "%s is exempt from CSRF while the %s cookie is SameSite=None: "
+                "a page on any site can post to it with the user's session. "
+                "Give it a defence of its own (a token the page cannot read, "
+                "an Origin check) or keep the cookie Lax.",
+                name,
+                cookies,
+            )
+
+        names = sorted(str(view) for view in getattr(csrf, "_exempt_views", ()))
+        names += sorted(
+            f"Blueprint {getattr(blueprint, 'name', blueprint)}"
+            for blueprint in getattr(csrf, "_exempt_blueprints", ())
+        )
+        for name in names:
+            warn(name)
+
+        if not getattr(csrf, "_splent_samesite_watch", False):
+            original = csrf.exempt
+
+            def exempt(view):
+                result = original(view)
+                warn(
+                    f"Blueprint {view.name}"
+                    if isinstance(view, Blueprint)
+                    else _view_identifier(view)
+                )
+                return result
+
+            csrf.exempt = exempt
+            csrf._splent_samesite_watch = True
+        return names
 
     @staticmethod
     def mark_secure(response):

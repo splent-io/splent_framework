@@ -175,3 +175,60 @@ class TestTheWarning:
 
         labels = [label for label, _ in app_factory._PIPELINE]
         assert labels.index("cookie_policy") > labels.index("operator_settings")
+
+
+class TestTheViewsOutsideCSRF:
+    """SameSite=None lets another site post with the session, so a view
+    exempt from CSRF that takes the session is open to it. dataset's upload
+    is one, and it exempts its API on the first request, after the check."""
+
+    def _app(self, **config):
+        from splent_framework.managers.csrf_manager import CSRFManager
+
+        app = Flask(__name__)
+        app.config.update({"SPLENT_COOKIE_SECURE": True, **config})
+        csrf = CSRFManager.prepare(app)
+        return app, csrf
+
+    def test_lax_watches_nothing(self, caplog):
+        app, csrf = self._app(SESSION_COOKIE_SAMESITE="Lax")
+        csrf.exempt("shop.routes.api_upload")
+        with caplog.at_level(logging.WARNING):
+            assert CookieSecurityManager.check_samesite(app) == []
+            csrf.exempt("shop.routes.api_delete")
+        assert caplog.text == ""
+
+    def test_none_names_the_views_exempt_at_start(self, caplog):
+        from flask import Blueprint
+
+        app, csrf = self._app(SESSION_COOKIE_SAMESITE="None")
+        csrf.exempt("shop.routes.api_upload")
+        csrf.exempt(Blueprint("webhooks", __name__))
+        with caplog.at_level(logging.WARNING):
+            assert CookieSecurityManager.check_samesite(app) == []
+        assert "shop.routes.api_upload is exempt from CSRF" in caplog.text
+        assert "Blueprint webhooks is exempt from CSRF" in caplog.text
+        assert CookieSecurityManager.watch_csrf_exemptions(app) == [
+            "shop.routes.api_upload",
+            "Blueprint webhooks",
+        ]
+
+    def test_none_names_a_view_exempted_later(self, caplog):
+        app, csrf = self._app(SESSION_COOKIE_SAMESITE="None")
+        CookieSecurityManager.check_samesite(app)
+        CookieSecurityManager.check_samesite(app)
+        with caplog.at_level(logging.WARNING):
+            csrf.exempt("shop.routes.api_upload")
+        assert caplog.text.count("shop.routes.api_upload is exempt") == 1
+        assert "shop.routes.api_upload" in csrf._exempt_views
+
+    def test_none_with_csrf_off_outside_the_tests_says_so(self, caplog):
+        app = Flask(__name__)
+        app.config.update(
+            SPLENT_COOKIE_SECURE=True,
+            SESSION_COOKIE_SAMESITE="None",
+            WTF_CSRF_ENABLED=False,
+        )
+        with caplog.at_level(logging.WARNING):
+            CookieSecurityManager.check_samesite(app)
+        assert "CSRF protection is off" in caplog.text
