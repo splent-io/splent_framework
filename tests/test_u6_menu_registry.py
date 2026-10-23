@@ -822,12 +822,14 @@ class TestLabels:
             assert [i["label"] for i in menu()] == ["Explore", "Profile"]
 
     @pytest.mark.parametrize(
-        "label", ["", None, lambda: ""], ids=["empty", "none", "callable"]
+        "label",
+        ["", None, lambda: "", lazy_gettext("")],
+        ids=["empty", "none", "callable", "lazy"],
     )
     @pytest.mark.parametrize("app_name", ["spanish_app", "app"])
     def test_a_section_without_a_heading(self, request, app_name, label):
         # gettext("") answers with the header of the catalog, and str(None)
-        # is "None": neither may reach the sidebar as a heading.
+        # is "None": neither may reach the sidebar as a heading, nor _l("").
         served = request.getfixturevalue(app_name)
         register_menu_section("quiet", label, 150)
         register_menu_item(

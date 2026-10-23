@@ -137,7 +137,8 @@ def register_menu_section(
         key: stable identifier, the ``section`` its entries name.
         label: the heading. A string is translated at render time through
             gettext; a lazy string or a zero-argument callable also works.
-            "" or None gives a section without a heading.
+            "", None or a lazy string of "" gives a section without a
+            heading.
         order: lower sorts first. The defaults use 50 to 500.
         audience: who sees the section, ``"signed_in"`` (the default),
             ``"anonymous"`` (only visitors who are not signed in) or
@@ -618,19 +619,21 @@ def _badge(item: MenuItem):
 def _text(value) -> str:
     """A label as the reader sees it, translated when it is plain text.
 
-    None and "" are no label, a section drawn without a heading. Neither
-    reaches gettext, which answers "" with the header of the catalog.
+    None and "" are no label, a section drawn without a heading, and so is
+    a lazy string of "". None of them reaches gettext, which answers ""
+    with the header of the catalog.
     """
     if callable(value):
         value = value()
-    if value is None or (type(value) is str and not value):
+    # A lazy string keeps the text as written, its msgid, as its first
+    # argument. Comparing the lazy string itself would translate it.
+    args = getattr(value, "_args", None)
+    written = args[0] if type(value) is not str and args else value
+    if written is None or (type(written) is str and not written):
         return ""
     if "babel" not in current_app.extensions:
         # A bare app without Flask-Babel (a unit test): the text as written.
-        args = getattr(value, "_args", None)
-        if type(value) is not str and args:
-            return str(args[0])
-        return str(value)
+        return str(written)
     if type(value) is str:
         from flask_babel import gettext
 
