@@ -9,8 +9,8 @@
 #
 # The registry is data, never markup. menu(), menu_sections(), user_menu()
 # and user_menu_sections() answer per request with plain dicts (label, url,
-# icon, active, aria_current, badge) for the account being served, and the
-# theme decides what they look like.
+# icon, active, aria_current, badge, external) for the account being
+# served, and the theme decides what they look like.
 #
 # Who sees an entry is decided once, here. The section says who it is for
 # (signed-in accounts, anonymous visitors or everyone), the roles narrow it,
@@ -105,6 +105,7 @@ class MenuItem:
     roles: tuple | None
     badge: object
     match: tuple
+    external: bool = False
 
 
 _sections: dict = {}
@@ -167,6 +168,7 @@ def register_menu_item(
     badge=None,
     *,
     match=None,
+    external: bool = False,
 ) -> None:
     """Declare one entry of the application shell's sidebar.
 
@@ -199,12 +201,16 @@ def register_menu_item(
             and a dot: ``"admin."`` marks the entry current on every screen
             of the admin blueprint, while ``"admin"`` would also match
             ``admin_tools.index``, so a prefix without a dot logs a warning.
+        external: True for an entry that opens in a new tab, such as API
+            docs or a tool outside the application. The shell draws its
+            link with ``target="_blank"`` and ``rel="noopener"``; the URL
+            is the same.
 
     Raises:
         ValueError: on a malformed declaration (see the docs page).
     """
     _items[key] = _item(
-        key, label, endpoint, href, icon, section, order, roles, badge, match
+        key, label, endpoint, href, icon, section, order, roles, badge, match, external
     )
 
 
@@ -220,6 +226,7 @@ def register_user_menu_item(
     badge=None,
     *,
     match=None,
+    external: bool = False,
 ) -> None:
     """Declare one entry of the user menu, the account's dropdown.
 
@@ -228,11 +235,13 @@ def register_user_menu_item(
     sign up) go in ``anonymous``.
     """
     _user_items[key] = _item(
-        key, label, endpoint, href, icon, section, order, roles, badge, match
+        key, label, endpoint, href, icon, section, order, roles, badge, match, external
     )
 
 
-def _item(key, label, endpoint, href, icon, section, order, roles, badge, match):
+def _item(
+    key, label, endpoint, href, icon, section, order, roles, badge, match, external
+):
     if not isinstance(key, str) or not key.strip():
         raise ValueError("a menu item needs a non-empty key")
     if bool(endpoint) == bool(href):
@@ -270,6 +279,7 @@ def _item(key, label, endpoint, href, icon, section, order, roles, badge, match)
         roles=roles,
         badge=badge,
         match=tuple(prefix for prefix in match if prefix),
+        external=bool(external),
     )
 
 
@@ -383,9 +393,9 @@ def menu(section: str = "main") -> list:
 
     Each is a dict with ``key``, ``label``, ``url``, ``icon``, ``active``,
     ``aria_current`` (``"page"`` on the current entry, else None),
-    ``badge`` and ``section``. At most one entry of the whole sidebar is
-    current: the one whose prefix is the longest start of the request's
-    endpoint.
+    ``badge``, ``section`` and ``external`` (True for a link the shell
+    opens in a new tab). At most one entry of the whole sidebar is current:
+    the one whose prefix is the longest start of the request's endpoint.
 
     Outside a request nobody is signed in and nothing is current, and an
     entry whose URL cannot be built there (no ``SERVER_NAME``) is left
@@ -498,6 +508,7 @@ def _as_dict(item: MenuItem, url: str, active: bool) -> dict:
         "aria_current": "page" if active else None,
         "badge": _badge(item),
         "section": item.section,
+        "external": item.external,
     }
 
 

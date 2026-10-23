@@ -13,6 +13,7 @@ Covers:
   and outside a request the menus answer without raising
 - the current entry: the longest endpoint prefix of the whole menu wins,
   and a match prefix without a dot is warned about once
+- an external entry says so in its dict, for the shell's target and rel
 - badges: asked only for entries the account sees, once per request
 - labels: translated at render time, lazy strings and callables, and a
   section without a heading
@@ -683,8 +684,27 @@ class TestUrlsAndCurrentEntry:
                     "aria_current": "page",
                     "badge": 3,
                     "section": "main",
+                    "external": False,
                 }
             ]
+
+    def test_an_external_entry_says_so_in_both_menus(self, app):
+        register_menu_item(
+            "apidocs", "API docs", endpoint="explore.index", external=True
+        )
+        register_menu_item("docs", "Docs", href="https://docs.example.org")
+        register_user_menu_item(
+            "help", "Help", href="https://help.example.org", external=True
+        )
+        assert get_menu_items()[0].external is True
+        with serving(app, account="user"):
+            assert [(i["key"], i["external"]) for i in menu()] == [
+                ("apidocs", True),
+                ("docs", False),
+            ]
+            assert [(i["key"], i["external"]) for i in user_menu()] == [("help", True)]
+            # Only the link changes: the URL is still built from the endpoint.
+            assert menu()[0]["url"] == "/explore"
 
 
 # ---------------------------------------------------------------------------
