@@ -134,9 +134,12 @@ task, which is still a plain function, or `wait()` in thread mode.
 | `TASKS_RUN_TTL` | `86400` | Seconds Redis keeps the record of an ended run. |
 
 The worker builds the product's app from `SPLENT_APP` in the profile
-`SPLENT_ENV` names, and `python -m splent_framework.tasks.worker --check`
-exits 0 while a worker on the same host is alive, for a container's
-healthcheck. `--burst` stops when the queue is empty.
+`SPLENT_ENV` names. `python -m splent_framework.tasks.worker --check` is
+for the container's healthcheck: it builds no app and opens no connection,
+and exits 0 while the worker's last heartbeat holds. The worker writes
+when the next one is due to `TASKS_WORKER_HEARTBEAT_FILE` (by default
+`splent-tasks-worker.heartbeat` in the temporary directory) and removes
+it when it stops. `--burst` stops when the queue is empty.
 
 ## Requirements
 

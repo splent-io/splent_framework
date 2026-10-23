@@ -4,24 +4,32 @@
 
     python -m splent_framework.tasks.worker           # drain the queue
     python -m splent_framework.tasks.worker --burst   # until it is empty
-    python -m splent_framework.tasks.worker --check   # exit 0 if a worker
-                                                      # on this host is alive
+    python -m splent_framework.tasks.worker --check   # exit 0 while the
+                                                      # worker here beats
 
 It builds the product's app once, from ``create_app`` of the package
 SPLENT_APP names, in the profile SPLENT_ENV names, with every feature
 loaded. Then it runs RQ's worker with its scheduler, which moves a retry
 back to the queue when its wait is over. RQ forks a process for each job:
 the job inherits the app, opens database connections of its own, and is
-killed when it outlives its timeout. ``--check`` is for the container's
-healthcheck: RQ forgets a worker that stops sending its heartbeat.
+killed when it outlives its timeout.
+
+``--check`` is for the container's healthcheck, which runs it every few
+seconds, so it builds no app and opens no connection. At each heartbeat,
+when RQ tells Redis how long to wait for the next one, the worker also
+writes that moment to a file (``TASKS_WORKER_HEARTBEAT_FILE``, by default
+``splent-tasks-worker.heartbeat`` in the temporary directory), and the
+check exits 0 while it has not passed: the same answer RQ gives, since it
+forgets a worker whose heartbeat is late.
 """
 
 import argparse
 import importlib
 import logging
 import os
-import socket
 import sys
+import tempfile
+import time
 
 from flask import current_app, has_app_context
 
@@ -125,6 +133,52 @@ def _backend(app) -> RQBackend:
     return backend
 
 
+HEARTBEAT_FILE_KEY = "TASKS_WORKER_HEARTBEAT_FILE"
+
+
+def heartbeat_file() -> str:
+    """Where the worker writes when its next heartbeat is due."""
+    return (os.getenv(HEARTBEAT_FILE_KEY) or "").strip() or os.path.join(
+        tempfile.gettempdir(), "splent-tasks-worker.heartbeat"
+    )
+
+
+def note_heartbeat(seconds: float, path: str | None = None) -> None:
+    """Write that the next heartbeat is due within ``seconds``. In one
+    step, so a check never reads half a file."""
+    path = path or heartbeat_file()
+    partial = f"{path}.{os.getpid()}"
+    try:
+        with open(partial, "w") as handle:
+            handle.write(f"{time.time() + seconds:.0f}\n")
+        os.replace(partial, path)
+    except OSError:
+        logger.warning("Could not write the heartbeat file %s.", path, exc_info=True)
+
+
+def beating(path: str | None = None) -> bool:
+    """Whether the worker's last heartbeat still holds."""
+    try:
+        with open(path or heartbeat_file()) as handle:
+            due = float(handle.read().strip())
+    except (OSError, ValueError):
+        return False
+    return time.time() <= due
+
+
+def _noting_heartbeats(worker_class):
+    class Worker(worker_class):
+        def heartbeat(self, timeout=None, pipeline=None):
+            result = super().heartbeat(timeout, pipeline)
+            # What RQ itself waits for: the heartbeat's timeout, or the
+            # worker's ttl and a minute (rq.worker.BaseWorker.heartbeat).
+            note_heartbeat(timeout or self.worker_ttl + 60)
+            return result
+
+    Worker.__name__ = Worker.__qualname__ = worker_class.__name__
+    return Worker
+
+
 def run_worker(app, *, burst=False, simple=False, connection=None) -> bool:
     """Drain the app's queue. ``simple`` runs each job in this process,
     without the fork, for tests: the timeout still interrupts the job, but
@@ -139,26 +193,19 @@ def run_worker(app, *, burst=False, simple=False, connection=None) -> bool:
         # far longer than that connection's timeout allows.
         connection = Redis.from_url(backend.url)
     _app, _parent_pid = app, os.getpid()
-    worker_class = SimpleWorker if simple else Worker
+    worker_class = _noting_heartbeats(SimpleWorker if simple else Worker)
     worker = worker_class(
         [Queue(backend.queue_name, connection=connection)], connection=connection
     )
     logger.info("Draining the task queue %r.", backend.queue_name)
-    return worker.work(burst=burst, with_scheduler=True)
-
-
-def alive(app, host: str | None = None, connection=None) -> bool:
-    """Whether a worker on ``host`` (this one) drains the app's queue."""
-    from rq import Queue, Worker
-
-    backend = _backend(app)
-    connection = connection or backend.connection
-    host = host or socket.gethostname()
-    queue = Queue(backend.queue_name, connection=connection)
-    return any(
-        worker.hostname == host
-        for worker in Worker.all(connection=connection, queue=queue)
-    )
+    try:
+        return worker.work(burst=burst, with_scheduler=True)
+    finally:
+        # Stopped: the check says so at once instead of at the deadline.
+        try:
+            os.remove(heartbeat_file())
+        except OSError:
+            pass
 
 
 def main(argv=None) -> int:
@@ -169,13 +216,12 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--check",
         action="store_true",
-        help="exit 0 if a worker on this host is alive, 1 if not",
+        help="exit 0 while the worker in this container beats, 1 if not",
     )
     args = parser.parse_args(argv)
-    app = build_app()
     if args.check:
-        return 0 if alive(app) else 1
-    run_worker(app, burst=args.burst)
+        return 0 if beating() else 1
+    run_worker(build_app(), burst=args.burst)
     return 0
 
 

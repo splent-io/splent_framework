@@ -33,6 +33,7 @@ from splent_framework.tasks import (
     task,
     wait,
 )
+from splent_framework.tasks import worker as tasks_worker
 from splent_framework.tasks.dispatch import TaskSettings, state_of
 
 # What the tasks below saw, keyed by test.
@@ -597,3 +598,20 @@ def test_the_factory_checks_the_mode_once_every_layer_is_in():
 
     labels = [label for label, _ in app_factory._PIPELINE]
     assert labels.index("tasks") > labels.index("operator_settings")
+
+
+def test_the_healthcheck_builds_no_app_and_reads_the_deadline(tmp_path, monkeypatch):
+    # It ran create_app, every feature included, at each healthcheck.
+    path = tmp_path / "worker.heartbeat"
+    monkeypatch.setenv(tasks_worker.HEARTBEAT_FILE_KEY, str(path))
+    monkeypatch.setattr(
+        tasks_worker, "build_app", lambda: pytest.fail("the check built the app")
+    )
+
+    assert tasks_worker.main(["--check"]) == 1
+    tasks_worker.note_heartbeat(60)
+    assert tasks_worker.main(["--check"]) == 0
+    path.write_text(f"{time.time() - 1:.0f}\n")
+    assert tasks_worker.main(["--check"]) == 1
+    path.write_text("not a time\n")
+    assert tasks_worker.main(["--check"]) == 1

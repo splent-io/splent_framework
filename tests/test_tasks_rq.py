@@ -188,16 +188,24 @@ def test_readyz_depends_on_the_redis(app, server):
     assert run_readiness_checks(app) == ["tasks"]
 
 
-def test_the_healthcheck_sees_a_worker_on_this_host(app, redis):
-    from rq import Queue, Worker
+def test_the_worker_notes_its_heartbeats_and_forgets_them_when_it_stops(
+    app, redis, tmp_path, monkeypatch
+):
+    path = tmp_path / "worker.heartbeat"
+    monkeypatch.setenv(worker.HEARTBEAT_FILE_KEY, str(path))
+    noted = []
+    real = worker.note_heartbeat
 
-    assert not worker.alive(app, connection=redis)
-    alive = Worker([Queue("tasks_test", connection=redis)], connection=redis)
-    alive.register_birth()
-    try:
-        assert worker.alive(app, host=alive.hostname, connection=redis)
-    finally:
-        alive.register_death()
+    def spy(seconds, path=None):
+        real(seconds, path)
+        noted.append(worker.beating())
+
+    monkeypatch.setattr(worker, "note_heartbeat", spy)
+    _drain(app, redis)
+
+    assert noted and all(noted)
+    assert not path.exists()
+    assert not worker.beating()
 
 
 def test_the_worker_refuses_an_app_that_is_not_in_rq_mode():
