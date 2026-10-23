@@ -7,6 +7,7 @@ framework's now, and flamapy and factlabel can stop importing hubfile to
 start a thread.
 """
 
+import logging
 import threading
 import time
 
@@ -21,6 +22,7 @@ from splent_framework.tasks import (
     DROPPED,
     FAILED,
     QUEUED,
+    RUNNING,
     SUCCEEDED,
     WAITING,
     TaskRun,
@@ -500,6 +502,37 @@ class TestThread:
             done = get_run(run.id)
         assert done.status == SUCCEEDED
         assert done.attempts == 2
+
+    def test_a_task_past_its_timeout_is_logged_while_it_holds_its_thread(
+        self, make_app, caplog
+    ):
+        # A thread cannot be stopped, so a hung task holds one of the few
+        # threads for good and what comes after waits behind it. Nothing
+        # said so until the task ended, if it ever did.
+        app = make_app("thread", TASKS_THREAD_WORKERS=1)
+        with caplog.at_level(logging.WARNING), app.app_context():
+            hung = enqueue(held, {"label": "hung"}, timeout=1)
+            enqueue(remember, {"label": "behind", "value": 1})
+            deadline = time.monotonic() + 4
+            while "has run past its timeout" not in caplog.text:
+                assert time.monotonic() < deadline, "no warning at the timeout"
+                time.sleep(0.05)
+            assert get_run(hung.id).status == RUNNING
+            GATE.set()
+            assert wait(5)
+        assert f"Task {held.splent_task.name} ({hung.id})" in caplog.text
+        assert "with 1 run(s) waiting for one" in caplog.text
+        assert SEEN["behind"] == [1]
+
+    def test_the_watchdog_says_nothing_of_a_task_that_ends_in_time(
+        self, make_app, caplog
+    ):
+        app = make_app("thread")
+        with caplog.at_level(logging.WARNING), app.app_context():
+            enqueue(remember, {"label": "quick", "value": 1}, timeout=1)
+            assert wait(5)
+            time.sleep(1.2)
+        assert "has run past its timeout" not in caplog.text
 
     def test_a_merged_deferred_run_answers_with_the_one_that_runs(self, make_app):
         app = make_app("thread", TASKS_THREAD_WORKERS=1)

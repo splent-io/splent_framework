@@ -21,7 +21,8 @@ change with it:
     In a pool of ``TASKS_THREAD_WORKERS`` threads of the web process, the
     default. Bounded, but lost if the process stops, and a thread cannot be
     stopped at its timeout: a run that takes longer is reported as
-    ``overdue`` and logged.
+    ``overdue`` and logged while it runs. A task that hangs keeps its
+    thread, and the runs behind it wait, until the process stops.
 ``rq``
     In an RQ queue on Redis (``TASKS_REDIS_URL``, or the
     ``REDIS_TASKS_URL`` of splent_feature_redis), drained by ``python -m

@@ -68,6 +68,14 @@ class LocalBackend:
             started_at=runs.now(),
             finished_at=None,
         )
+        stop_watching = self._watch(spec, run_id, attempt, run.timeout)
+        try:
+            return self._perform(spec, run, run_id, attempt)
+        finally:
+            stop_watching()
+
+    def _perform(self, spec: TaskSpec, run: runs.TaskRun, run_id: str, attempt):
+        """Run the task once and record how it went. As _attempt."""
         try:
             # Its own context, hence its own database session: a task never
             # sees, or commits, what the code that enqueued it left pending.
@@ -118,6 +126,14 @@ class LocalBackend:
     def _delay(self, spec: TaskSpec, attempt: int) -> int:
         return spec.delay(attempt)
 
+    def _watch(self, spec: TaskSpec, run_id: str, attempt: int, timeout: int):
+        """Start watching an attempt; returns what stops watching it."""
+        return _nothing
+
+
+def _nothing():
+    pass
+
 
 class SyncBackend(LocalBackend):
     """Runs the task in the caller, retries included, without waiting
@@ -142,7 +158,15 @@ class ThreadBackend(LocalBackend):
     and for a product without a worker. A retry waits in a timer and goes
     back to the pool. The pool is made on first use in each process, so a
     server that forks its workers gives each one its own.
+
+    A thread cannot be stopped, so a task that hangs holds its thread for
+    good and what comes after it waits behind. Nothing here can end it; a
+    watchdog logs it at its timeout, and again every minute or timeout,
+    whichever is longer, with how many runs are waiting for a thread.
     """
+
+    #: Seconds between two warnings about the same attempt, at the least.
+    REPEAT = 60
 
     mode = "thread"
 
@@ -198,6 +222,48 @@ class ThreadBackend(LocalBackend):
         timer = threading.Timer(spec.delay(attempt), self._submit, args=(spec, run_id))
         timer.daemon = True
         timer.start()
+
+    def _watch(self, spec, run_id, attempt, timeout):
+        if not timeout:
+            return _nothing
+        state = {"timer": None, "stopped": False}
+        lock = threading.Lock()
+
+        def schedule(delay):
+            timer = threading.Timer(delay, overdue)
+            timer.daemon = True
+            with lock:
+                if state["stopped"]:
+                    return
+                state["timer"] = timer
+            timer.start()
+
+        def overdue():
+            run = self.store.get(run_id)
+            if run is None or run.status != runs.RUNNING or run.attempts != attempt:
+                return
+            logger.warning(
+                "Task %s (%s) has run past its timeout of %ss and still holds "
+                "one of the %s task threads, with %s run(s) waiting for one. "
+                "A thread cannot be stopped: only an RQ worker (TASKS_MODE=rq) "
+                "ends a task at its timeout.",
+                spec.name,
+                run_id,
+                timeout,
+                self.workers,
+                self.store.count(runs.QUEUED),
+            )
+            schedule(max(timeout, self.REPEAT))
+
+        def stop():
+            with lock:
+                state["stopped"] = True
+                timer = state["timer"]
+            if timer is not None:
+                timer.cancel()
+
+        schedule(timeout)
+        return stop
 
     def _finished(self):
         with self._lock:

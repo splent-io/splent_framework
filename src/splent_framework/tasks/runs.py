@@ -114,6 +114,11 @@ class RunStore:
             run = self._runs.get(self._aliases.get(run_id, run_id))
             return replace(run) if run is not None else None
 
+    def count(self, status: str) -> int:
+        """How many of the runs kept here are in ``status``."""
+        with self._lock:
+            return sum(1 for run in self._runs.values() if run.status == status)
+
     def target(self, run_id: str) -> str:
         """The id that answers for ``run_id``: its own, or the run it was
         merged into."""
