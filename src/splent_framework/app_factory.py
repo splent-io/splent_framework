@@ -107,6 +107,12 @@ _PIPELINE = [
         "operator_settings",
         lambda app, **kw: apply_operator_settings(app, kw.get("config_name")),
     ),
+    # Once every layer has had its say: a SameSite=None cookie that may go
+    # out without Secure is refused by browsers, and says so at start.
+    (
+        "cookie_policy",
+        lambda app, **kw: CookieSecurityManager.check_samesite(app),
+    ),
     # Last, after the features and the session. Binds the instance prepared
     # before the features, with their exemptions. The cookie keys it
     # defaults (SameSite, HttpOnly) come from Config already; its fallback

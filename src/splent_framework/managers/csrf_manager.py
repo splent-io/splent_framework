@@ -71,7 +71,8 @@ class CSRFManager:
         # The cookie the session rides in. SameSite=Lax means a browser
         # will not attach it to a cross-site POST at all, which stops the
         # attack one step earlier than the token does; the token stays
-        # because Lax is a browser's promise and not ours.
+        # because Lax is a browser's promise and not ours, and because a
+        # product may set SameSite=None for a client on another site.
         # Not setdefault: Flask ships both keys already present, SameSite
         # as None, so setdefault sees a key that exists and leaves the
         # protection off while looking like it turned it on.

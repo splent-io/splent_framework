@@ -15,9 +15,22 @@ the session interface, whose ``get_cookie_secure`` is wrapped once the
 session feature has installed it. Every other cookie (Flask-Login's
 remember-me, a feature's own) is marked by an after-request function
 registered before the features, so it runs after theirs.
+
+SameSite is Lax unless ``SESSION_COOKIE_SAMESITE`` (and
+``REMEMBER_COOKIE_SAMESITE``) says otherwise. ``None`` lets a client on
+another site, an IDE that asks who is signed in, send the cookie along. A
+browser refuses a SameSite=None cookie that is not Secure, so
+:meth:`CookieSecurityManager.check_samesite` warns at start whenever one
+may go out without it. None also gives up the browser's own defence
+against cross-site writes, so every endpoint a session reaches has to keep
+its CSRF token.
 """
 
+import logging
+
 from flask import current_app, has_request_context, request
+
+logger = logging.getLogger(__name__)
 
 AUTO = "auto"
 CONFIG_KEY = "SPLENT_COOKIE_SECURE"
@@ -67,6 +80,42 @@ class CookieSecurityManager:
 
         interface.get_cookie_secure = get_cookie_secure
         interface._splent_cookie_security = True
+
+    @staticmethod
+    def check_samesite(app) -> list[str]:
+        """Warn about a SameSite=None cookie that may go out without Secure.
+
+        Runs once the operator's settings are in. Returns the cookies it
+        warned about, by config prefix, for the tests.
+        """
+        mode = cookie_mode(app)
+        warned = []
+        for prefix, label in (("SESSION", "session"), ("REMEMBER", "remember-me")):
+            samesite = str(app.config.get(f"{prefix}_COOKIE_SAMESITE") or "")
+            if samesite.lower() != "none":
+                continue
+            forced = app.config.get(f"{prefix}_COOKIE_SECURE") is True
+            # The session interface asks the switch first, so false wins
+            # there; Flask-Login sets the remember-me flag itself.
+            if mode is True or (forced and (prefix == "REMEMBER" or mode is AUTO)):
+                continue
+            if mode is False:
+                why = (
+                    f"{CONFIG_KEY}=false never marks it Secure, so browsers "
+                    "refuse it and nobody stays signed in"
+                )
+            else:
+                why = (
+                    "it is Secure only when the request arrived over HTTPS, "
+                    "and over plain HTTP browsers refuse it. Behind a TLS "
+                    "proxy set SPLENT_TRUSTED_PROXIES, or set "
+                    f"{prefix}_COOKIE_SECURE=true"
+                )
+            logger.warning(
+                "The %s cookie is SameSite=None without Secure: %s.", label, why
+            )
+            warned.append(prefix)
+        return warned
 
     @staticmethod
     def mark_secure(response):

@@ -45,6 +45,7 @@ DEFAULT_MAX_CONTENT_LENGTH = 16 * 1024 * 1024
 
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
+_SAMESITE = {"lax": "Lax", "strict": "Strict", "none": "None"}
 _SIZE_UNITS = {"": 1, "B": 1, "K": 1024, "KB": 1024, "M": 1024**2, "MB": 1024**2}
 _SIZE_UNITS.update({"G": 1024**3, "GB": 1024**3})
 
@@ -84,6 +85,45 @@ def parse_size(raw) -> int | None:
     return int(number) * _SIZE_UNITS[unit] or None
 
 
+def parse_samesite(raw: str, name: str = "SameSite") -> str:
+    """``Lax``, ``Strict`` or ``None`` from a variable written in any case.
+
+    Anything else raises ValueError, like an unreadable size: a typo that
+    quietly kept Lax would leave a cross-site client signed out with
+    nothing in the log to say why.
+    """
+    value = _SAMESITE.get(str(raw).strip().lower())
+    if value is None:
+        raise ValueError(f"{name} is {raw!r}; use Lax, Strict or None")
+    return value
+
+
+def _cookie_settings() -> dict:
+    """SameSite and Secure for the session and remember-me cookies.
+
+    The variables uvlhub read, under the same names. The remember-me cookie
+    follows the session cookie unless its own variable says otherwise, so
+    one line moves both. ``SESSION_COOKIE_SECURE=true`` marks the session
+    cookie Secure on every request; ``false`` leaves it to
+    SPLENT_COOKIE_SECURE, whose ``auto`` still marks it over HTTPS.
+    """
+    settings = {}
+    for prefix in ("SESSION", "REMEMBER"):
+        raw = (os.getenv(f"{prefix}_COOKIE_SAMESITE") or "").strip()
+        if raw:
+            name = f"{prefix}_COOKIE_SAMESITE"
+            settings[name] = parse_samesite(raw, name)
+        secure = env_flag(f"{prefix}_COOKIE_SECURE")
+        if secure is not None:
+            settings[f"{prefix}_COOKIE_SECURE"] = secure
+    for key in ("SAMESITE", "SECURE"):
+        if f"SESSION_COOKIE_{key}" in settings:
+            settings.setdefault(
+                f"REMEMBER_COOKIE_{key}", settings[f"SESSION_COOKIE_{key}"]
+            )
+    return settings
+
+
 def operator_settings(production: bool) -> dict:
     """The settings the operator's environment fixes for this deployment.
 
@@ -102,6 +142,9 @@ def operator_settings(production: bool) -> dict:
             settings["SESSION_COOKIE_SECURE"] = secure
             settings["REMEMBER_COOKIE_SECURE"] = secure
             settings["PREFERRED_URL_SCHEME"] = "https" if secure else "http"
+    # After SPLENT_COOKIE_SECURE, so the variable that names one cookie
+    # wins over the switch for all of them.
+    settings.update(_cookie_settings())
     return settings
 
 
@@ -140,6 +183,11 @@ class Config:
     # off a cross site POST. They are Secure whenever the request arrived
     # over HTTPS (managers/cookie_security_manager.py); SPLENT_COOKIE_SECURE
     # forces it on or off in production.
+    # Lax is the default, not a rule: SESSION_COOKIE_SAMESITE and
+    # REMEMBER_COOKIE_SAMESITE in the environment (or the product's
+    # config.py) set Strict or None. None is for a client on another site
+    # that signs in with the cookie, and the factory warns when such a
+    # cookie may go out without Secure, which browsers refuse.
     SPLENT_COOKIE_SECURE = "auto"
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"
