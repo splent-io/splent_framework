@@ -20,7 +20,10 @@ below). Before, a feature's default replaced what the product's `config.py`
 chose, because the features load after it. Every key is traced in
 `app.extensions["splent_config_trace"]` with its `layer`, and a value that
 held against a weaker one carries `"action": "kept"` and the value it
-overruled. `product:config` shows the trace.
+overruled. A key the framework's config reads from a variable of the same
+name (`TIMEZONE`, the `BABEL_` locales, the `TASKS_` settings and the
+operator settings below) is traced as the environment when that variable
+chose it. `product:config` shows the trace.
 
 In development `product:env --merge` writes every feature's declared
 default into the product's `.env`, so there the environment wins over

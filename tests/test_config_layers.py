@@ -203,3 +203,76 @@ def test_layer_of_reads_entries_without_a_layer():
     assert layers.layer_of({"source": "operator environment"}) == "environment"
     assert layers.layer_of({"source": "splent_io.splent_feature_x"}) == "feature"
     assert layers.layer_of(None) is None
+
+
+def test_a_framework_key_read_from_the_environment_says_so(product, monkeypatch):
+    # The framework's config reads these from a variable of the same name;
+    # the trace said "framework default" for an .env that chose rq.
+    monkeypatch.setenv("TASKS_MODE", "rq")
+    monkeypatch.setenv("TIMEZONE", "UTC")
+    monkeypatch.delenv("BABEL_DEFAULT_LOCALE", raising=False)
+    app, trace = _boot()
+
+    assert app.config["TASKS_MODE"] == "rq"
+    assert trace["TASKS_MODE"]["layer"] == "environment"
+    assert trace["TASKS_MODE"]["source"] == "operator environment"
+    assert trace["TIMEZONE"]["layer"] == "environment"
+    assert trace["BABEL_DEFAULT_LOCALE"]["layer"] == "framework"
+
+
+def test_the_product_s_init_after_the_environment_is_the_product_s(
+    tmp_path, monkeypatch
+):
+    name = f"layers_product_{uuid.uuid4().hex[:8]}"
+    pkg = tmp_path / name
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("")
+    (pkg / "config.py").write_text(
+        textwrap.dedent(
+            """
+        from splent_framework.configuration.default_config import (
+            DevelopmentConfig as _Dev,
+        )
+
+
+        class DevelopmentConfig(_Dev):
+            TASKS_QUEUE = "shop"
+
+            def __init__(self):
+                super().__init__()
+                self.TIMEZONE = "Atlantic/Canary"
+        """
+        )
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setenv("SPLENT_APP", name)
+    monkeypatch.setenv("TIMEZONE", "UTC")
+    monkeypatch.setenv("TASKS_QUEUE", "from_env")
+    try:
+        app = Flask(__name__)
+        ConfigManager.init_app(app, "development")
+    finally:
+        sys.modules.pop(name, None)
+        sys.modules.pop(f"{name}.config", None)
+    trace = app.extensions["splent_config_trace"]
+
+    # The product's __init__ wrote after the framework read the variable.
+    assert app.config["TIMEZONE"] == "Atlantic/Canary"
+    assert trace["TIMEZONE"]["layer"] == "product"
+    # The variable won over the product's class attribute.
+    assert app.config["TASKS_QUEUE"] == "from_env"
+    assert trace["TASKS_QUEUE"]["layer"] == "environment"
+
+
+def test_testing_runs_its_tasks_in_sync_whatever_the_environment(monkeypatch):
+    from splent_framework.configuration.default_config import TestingConfig
+
+    monkeypatch.setenv("TASKS_MODE", "rq")
+    monkeypatch.delenv("SPLENT_APP", raising=False)
+    app = Flask(__name__)
+    ConfigManager.init_app(app, "testing")
+    trace = app.extensions["splent_config_trace"]
+
+    assert TestingConfig().TASKS_MODE == "sync"
+    assert app.config["TASKS_MODE"] == "sync"
+    assert trace["TASKS_MODE"]["layer"] == "framework"

@@ -3,6 +3,7 @@ import logging
 import os
 
 from splent_framework.configuration.layers import (
+    ENVIRONMENT,
     FRAMEWORK,
     PRODUCT,
     PRODUCT_VALUES,
@@ -126,13 +127,21 @@ class ConfigManager:
         }
 
         # Trace: mark every key with where it came from, the product's
-        # config.py or the framework defaults it inherits or fell back to.
+        # config.py or the framework defaults it inherits or fell back to,
+        # unless the framework's config took it from a variable of the
+        # same name and nothing changed it after: then the environment.
+        from_env = getattr(config_instance, "environment_values", None) or {}
         trace = self.app.extensions.setdefault("splent_config_trace", {})
         for key, value in config_data.items():
-            mine = key in declared
+            if key in from_env and from_env[key] == value:
+                origin, layer = "operator environment", ENVIRONMENT
+            elif key in declared:
+                origin, layer = source, PRODUCT
+            else:
+                origin, layer = "framework default", FRAMEWORK
             trace[key] = {
                 "value": value,
-                "source": source if mine else "framework default",
-                "layer": PRODUCT if mine else FRAMEWORK,
+                "source": origin,
+                "layer": layer,
                 "action": "set",
             }

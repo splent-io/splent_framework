@@ -215,6 +215,11 @@ class Config:
     TASKS_RUN_TTL = 86400
 
     def __init__(self):
+        # The values below that a variable of the same name chose, so the
+        # trace says the environment set them and not the framework
+        # (configuration/layers.py). Lowercase: not a config key.
+        self.environment_values = {}
+
         # Resolved at instantiation time so runtime env changes are picked up
         self.TIMEZONE = os.getenv("TIMEZONE", "Europe/Madrid")
 
@@ -225,8 +230,7 @@ class Config:
 
         # The operator's word wins over the product's: a deployment that
         # takes large uploads says so in its .env without a new release.
-        for key, value in operator_settings(production=False).items():
-            setattr(self, key, value)
+        self._from_environment(operator_settings(production=False))
 
         # What language the product speaks. LocaleManager has always read
         # these from app.config and nothing ever put them there, so every
@@ -259,6 +263,23 @@ class Config:
             if value:
                 setattr(self, key, value)
 
+        self.environment_values.update(
+            (key, getattr(self, key))
+            for key in (
+                "TIMEZONE",
+                "BABEL_DEFAULT_LOCALE",
+                "BABEL_SUPPORTED_LOCALES",
+                "BABEL_NEGOTIATE_FROM_HEADER",
+                *TASK_SETTINGS,
+            )
+            if (os.getenv(key) or "").strip()
+        )
+
+    def _from_environment(self, settings: dict) -> None:
+        for key, value in settings.items():
+            setattr(self, key, value)
+            self.environment_values[key] = value
+
 
 class DevelopmentConfig(Config):
     DEBUG = True
@@ -278,6 +299,7 @@ class TestingConfig(Config):
         # with development says; a test that wants another mode sets
         # app.config["TASKS_MODE"] itself.
         self.TASKS_MODE = "sync"
+        self.environment_values.pop("TASKS_MODE", None)
         self.SQLALCHEMY_DATABASE_URI = _build_db_uri(
             "MARIADB_TEST_DATABASE", "default_test_db"
         )
@@ -302,8 +324,7 @@ class ProductionConfig(Config):
 
     def __init__(self):
         super().__init__()
-        for key, value in operator_settings(production=True).items():
-            setattr(self, key, value)
+        self._from_environment(operator_settings(production=True))
         secret_key = os.getenv("SECRET_KEY")
         if not secret_key or not secret_key.strip():
             raise RuntimeError(
@@ -326,4 +347,5 @@ class ProductionConfig(Config):
         # evaluated when the module was first imported, possibly before the
         # environment that carries the real key was loaded.
         self.SECRET_KEY = secret_key
+        self.environment_values["SECRET_KEY"] = secret_key
         self.SQLALCHEMY_DATABASE_URI = _build_db_uri("MARIADB_DATABASE", "default_db")
