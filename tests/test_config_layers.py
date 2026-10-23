@@ -276,3 +276,109 @@ def test_testing_runs_its_tasks_in_sync_whatever_the_environment(monkeypatch):
     assert TestingConfig().TASKS_MODE == "sync"
     assert app.config["TASKS_MODE"] == "sync"
     assert trace["TASKS_MODE"]["layer"] == "framework"
+
+
+def _product_with(tmp_path, monkeypatch, body: str) -> str:
+    name = f"layers_product_{uuid.uuid4().hex[:8]}"
+    pkg = tmp_path / name
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("")
+    (pkg / "config.py").write_text(
+        "from splent_framework.configuration.default_config import (\n"
+        "    DevelopmentConfig as _Dev,\n"
+        ")\n\n\n" + textwrap.dedent(body)
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setenv("SPLENT_APP", name)
+    return name
+
+
+def _load(name):
+    try:
+        app = Flask(__name__)
+        ConfigManager.init_app(app, "development")
+    finally:
+        sys.modules.pop(name, None)
+        sys.modules.pop(f"{name}.config", None)
+    return app, app.extensions["splent_config_trace"]
+
+
+_LOCALE_KEYS = (
+    "TIMEZONE",
+    "BABEL_DEFAULT_LOCALE",
+    "BABEL_SUPPORTED_LOCALES",
+    "BABEL_NEGOTIATE_FROM_HEADER",
+)
+
+
+def test_the_product_s_timezone_and_languages_are_not_the_framework_s(
+    tmp_path, monkeypatch
+):
+    # The framework set these on the instance in __init__, which hides a
+    # class attribute: diversolab_app declared ["en", "es"] and got ["en"],
+    # and the trace said the product had chosen it.
+    for key in _LOCALE_KEYS:
+        monkeypatch.delenv(key, raising=False)
+    name = _product_with(
+        tmp_path,
+        monkeypatch,
+        """
+        class DevelopmentConfig(_Dev):
+            TIMEZONE = "UTC"
+            BABEL_DEFAULT_LOCALE = "es"
+            BABEL_SUPPORTED_LOCALES = ["es", "en"]
+            BABEL_NEGOTIATE_FROM_HEADER = True
+        """,
+    )
+    app, trace = _load(name)
+
+    assert app.config["TIMEZONE"] == "UTC"
+    assert app.config["BABEL_DEFAULT_LOCALE"] == "es"
+    assert app.config["BABEL_SUPPORTED_LOCALES"] == ["es", "en"]
+    assert app.config["BABEL_NEGOTIATE_FROM_HEADER"] is True
+    for key in _LOCALE_KEYS:
+        assert trace[key]["layer"] == "product", key
+
+
+def test_a_product_s_default_locale_is_among_its_supported_ones(tmp_path, monkeypatch):
+    for key in _LOCALE_KEYS:
+        monkeypatch.delenv(key, raising=False)
+    name = _product_with(
+        tmp_path,
+        monkeypatch,
+        """
+        class DevelopmentConfig(_Dev):
+            BABEL_DEFAULT_LOCALE = "es"
+        """,
+    )
+    app, _ = _load(name)
+
+    assert app.config["BABEL_SUPPORTED_LOCALES"] == ["es"]
+    assert app.config["TIMEZONE"] == "Europe/Madrid"
+    assert app.config["BABEL_NEGOTIATE_FROM_HEADER"] is False
+
+
+def test_the_environment_still_beats_the_product_s_languages(tmp_path, monkeypatch):
+    monkeypatch.setenv("TIMEZONE", "Atlantic/Canary")
+    monkeypatch.setenv("BABEL_DEFAULT_LOCALE", "en")
+    monkeypatch.setenv("BABEL_SUPPORTED_LOCALES", "en,fr")
+    monkeypatch.setenv("BABEL_NEGOTIATE_FROM_HEADER", "no")
+    name = _product_with(
+        tmp_path,
+        monkeypatch,
+        """
+        class DevelopmentConfig(_Dev):
+            TIMEZONE = "UTC"
+            BABEL_DEFAULT_LOCALE = "es"
+            BABEL_SUPPORTED_LOCALES = ["es", "en"]
+            BABEL_NEGOTIATE_FROM_HEADER = True
+        """,
+    )
+    app, trace = _load(name)
+
+    assert app.config["TIMEZONE"] == "Atlantic/Canary"
+    assert app.config["BABEL_DEFAULT_LOCALE"] == "en"
+    assert app.config["BABEL_SUPPORTED_LOCALES"] == ["en", "fr"]
+    assert app.config["BABEL_NEGOTIATE_FROM_HEADER"] is False
+    for key in _LOCALE_KEYS:
+        assert trace[key]["layer"] == "environment", key

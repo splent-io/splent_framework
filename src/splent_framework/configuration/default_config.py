@@ -158,8 +158,8 @@ def operator_settings(production: bool) -> dict:
     return settings
 
 
-def _locales(raw: str, default: str) -> list[str]:
-    """The languages a product offers, from a comma separated list.
+def _locales(raw, default: str) -> list[str]:
+    """The languages a product offers, from a comma separated list or a list.
 
     The default locale is always among them, first, so a product that names
     a default and forgets the list still works and the language it says it
@@ -167,7 +167,9 @@ def _locales(raw: str, default: str) -> list[str]:
     switcher renders it in that order and the first is the one a reader who
     asked for nothing gets.
     """
-    codes = [code.strip() for code in (raw or "").split(",") if code.strip()]
+    if isinstance(raw, str) or raw is None:
+        raw = (raw or "").split(",")
+    codes = [str(code).strip() for code in raw if str(code).strip()]
     if default and default not in codes:
         codes.insert(0, default)
     return codes or ["en"]
@@ -214,14 +216,28 @@ class Config:
     TASKS_QUEUE = ""
     TASKS_RUN_TTL = 86400
 
+    # The timezone and the languages of the product. A product's config.py
+    # sets them as class attributes like any other key, and a variable of
+    # the same name in the environment wins over both (see __init__).
+    # BABEL_SUPPORTED_LOCALES left as None is the default locale alone.
+    TIMEZONE = "Europe/Madrid"
+    BABEL_DEFAULT_LOCALE = "en"
+    BABEL_SUPPORTED_LOCALES = None
+    BABEL_NEGOTIATE_FROM_HEADER = False
+
     def __init__(self):
         # The values below that a variable of the same name chose, so the
         # trace says the environment set them and not the framework
         # (configuration/layers.py). Lowercase: not a config key.
         self.environment_values = {}
 
-        # Resolved at instantiation time so runtime env changes are picked up
-        self.TIMEZONE = os.getenv("TIMEZONE", "Europe/Madrid")
+        # Resolved at instantiation time so runtime env changes are picked
+        # up. Only a variable that is set: otherwise the value is the class
+        # attribute, the product's when its config.py sets one. Before, the
+        # framework's own default always landed on the instance, which hides
+        # a class attribute, so a product that chose UTC ran on Madrid time.
+        timezone = (os.getenv("TIMEZONE") or "").strip()
+        self.TIMEZONE = timezone or self.TIMEZONE or "Europe/Madrid"
 
         # A copy, so a product or a feature that edits the options in place
         # changes its own app and not the framework default every other app
@@ -239,21 +255,29 @@ class Config:
         # with more than one locale. The language a wiki is taught in is
         # configuration of the product, not of a feature, so it belongs
         # here next to the timezone.
-        # A line left blank in an .env means the default, not a locale with
-        # no name, which Flask-Babel refuses on every page it renders.
+        # A line left blank in an .env means the class attribute (the
+        # product's, or "en"), not a locale with no name, which Flask-Babel
+        # refuses on every page it renders. As with the timezone, the class
+        # attribute a product sets is kept when no variable is set: the
+        # supported list a product declared in its config.py used to come
+        # out as the framework's ["en"].
         self.BABEL_DEFAULT_LOCALE = (
-            os.getenv("BABEL_DEFAULT_LOCALE") or ""
-        ).strip() or "en"
+            (os.getenv("BABEL_DEFAULT_LOCALE") or "").strip()
+            or str(self.BABEL_DEFAULT_LOCALE or "").strip()
+            or "en"
+        )
         self.BABEL_SUPPORTED_LOCALES = _locales(
-            os.getenv("BABEL_SUPPORTED_LOCALES", ""), self.BABEL_DEFAULT_LOCALE
+            (os.getenv("BABEL_SUPPORTED_LOCALES") or "").strip()
+            or self.BABEL_SUPPORTED_LOCALES,
+            self.BABEL_DEFAULT_LOCALE,
         )
         # Whether a reader's browser gets to override the language above.
         # Off by default: a site built for an institution speaks that
         # institution's language, and the switcher is how a reader asks for
         # another one.
-        self.BABEL_NEGOTIATE_FROM_HEADER = os.getenv(
-            "BABEL_NEGOTIATE_FROM_HEADER", ""
-        ).strip().lower() in {"1", "true", "yes", "on"}
+        negotiate = (os.getenv("BABEL_NEGOTIATE_FROM_HEADER") or "").strip()
+        if negotiate:
+            self.BABEL_NEGOTIATE_FROM_HEADER = negotiate.lower() in _TRUE
 
         # Where background tasks run (splent_framework.tasks). Whether a
         # worker container exists is the deployment's to say, so a variable
