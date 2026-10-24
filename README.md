@@ -126,6 +126,27 @@ report_degraded("explore", "The search index is unreachable.", exc=exc)
 set, when it looks like an id, or one made for the request. The audit trail
 and the error reports carry it.
 
+## Audit trail
+
+Any feature records what happened, to what and by whom, without depending
+on the feature that keeps the trail (splent_feature_audit, which registers
+itself with `register_audit_recorder`). Without it the call does nothing
+and returns False.
+
+```python
+from splent_framework.audit import record_event
+
+record_event("token.revoked", target_type="api_token", target_id=token.id)
+```
+
+The actor is the account signed in to the request unless the call names
+one (`system` outside a request), and the event carries the client's
+address, user agent, request id, method and endpoint, never the URL, which
+may hold a token. Keys of `data` that name a credential keep no value.
+Inside an uncommitted write (a receiver of auth's `user-deleting`), pass
+`session=` so the event is kept or rolled back with it. An action is
+`area.verb` in small letters, refused otherwise even without a recorder.
+
 ## Background tasks
 
 `splent_framework.tasks` runs work outside the request: a feature marks a
