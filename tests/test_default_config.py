@@ -3,6 +3,7 @@ Tests for splent_framework.configuration.default_config
 
 Covers:
 - _build_db_uri(): URI construction from env vars
+- db_port(): MARIADB_PORT, 3306 by default
 - DevelopmentConfig: DEBUG=True, picks MARIADB_DATABASE
 - TestingConfig: TESTING=True, picks MARIADB_TEST_DATABASE
 - ProductionConfig: DEBUG=False, picks MARIADB_DATABASE
@@ -12,11 +13,19 @@ Covers:
 import pytest
 from splent_framework.configuration.default_config import (
     _build_db_uri,
+    db_port,
     Config,
     DevelopmentConfig,
     TestingConfig,
     ProductionConfig,
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_port_from_the_environment(monkeypatch):
+    # The suite also runs in a product's web container, whose environment
+    # may name a port. Every test here starts from the default.
+    monkeypatch.delenv("MARIADB_PORT", raising=False)
 
 
 class TestBuildDbUri:
@@ -61,6 +70,58 @@ class TestBuildDbUri:
         monkeypatch.setenv("DB_TWO", "db_two")
 
         assert _build_db_uri("DB_ONE", "x") != _build_db_uri("DB_TWO", "x")
+
+
+class TestDbPort:
+    """MARIADB_PORT reaches every URI the config classes build."""
+
+    def test_defaults_to_3306(self):
+        assert db_port() == 3306
+
+    @pytest.mark.parametrize("raw", ["", "   "])
+    def test_blank_is_the_default(self, monkeypatch, raw):
+        monkeypatch.setenv("MARIADB_PORT", raw)
+        assert db_port() == 3306
+
+    def test_reads_the_variable(self, monkeypatch):
+        monkeypatch.setenv("MARIADB_PORT", " 3307 ")
+        assert db_port() == 3307
+
+    @pytest.mark.parametrize("raw", ["abc", "33o6", "-1", "0", "65536", "3306.0"])
+    def test_refuses_what_is_not_a_port(self, monkeypatch, raw):
+        monkeypatch.setenv("MARIADB_PORT", raw)
+        with pytest.raises(ValueError, match="MARIADB_PORT"):
+            db_port()
+
+    def test_in_the_uri(self, monkeypatch):
+        from sqlalchemy.engine import make_url
+
+        monkeypatch.setenv("MARIADB_HOSTNAME", "db")
+        monkeypatch.setenv("MARIADB_PORT", "3307")
+        monkeypatch.setenv("MY_DB", "mydb")
+
+        url = make_url(_build_db_uri("MY_DB", "x"))
+
+        assert (url.host, url.port, url.database) == ("db", 3307, "mydb")
+
+    @pytest.mark.parametrize(
+        "config_class, database_env",
+        [
+            (DevelopmentConfig, "MARIADB_DATABASE"),
+            (TestingConfig, "MARIADB_TEST_DATABASE"),
+            (ProductionConfig, "MARIADB_DATABASE"),
+        ],
+    )
+    def test_every_config_class(self, monkeypatch, config_class, database_env):
+        from sqlalchemy.engine import make_url
+
+        monkeypatch.setenv("SECRET_KEY", "k" * 48)
+        monkeypatch.setenv("MARIADB_PORT", "3317")
+        monkeypatch.setenv(database_env, "some_db")
+
+        url = make_url(config_class().SQLALCHEMY_DATABASE_URI)
+
+        assert (url.port, url.database) == (3317, "some_db")
 
 
 class TestConfig:

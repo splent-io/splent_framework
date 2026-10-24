@@ -9,6 +9,23 @@ DEV_SECRET_KEY = "dev_test_key_1234567890abcdefghijklmnopqrstu"
 # What the shipped .env examples carry until a real key replaces it.
 SECRET_KEY_PLACEHOLDER = "<SET>"
 MIN_SECRET_KEY_LENGTH = 32
+# Where MariaDB listens unless MARIADB_PORT says otherwise.
+DEFAULT_DB_PORT = 3306
+
+
+def db_port() -> int:
+    """The port of the database server: MARIADB_PORT, or DEFAULT_DB_PORT
+    when it is unset or blank.
+
+    Anything but a port number raises ValueError, like an unreadable size,
+    so a typo is reported instead of the app quietly reaching for 3306.
+    """
+    raw = (os.getenv("MARIADB_PORT") or "").strip()
+    if not raw:
+        return DEFAULT_DB_PORT
+    if not raw.isdigit() or not 0 < int(raw) < 65536:
+        raise ValueError(f"MARIADB_PORT is {raw!r}, which is not a port number")
+    return int(raw)
 
 
 def _build_db_uri(db_name_env: str, db_name_default: str) -> str:
@@ -22,7 +39,7 @@ def _build_db_uri(db_name_env: str, db_name_default: str) -> str:
     password = quote(os.getenv("MARIADB_PASSWORD", "default_password"), safe="")
     return (
         f"mysql+pymysql://{user}:{password}@"
-        f"{os.getenv('MARIADB_HOSTNAME', 'localhost')}:3306/"
+        f"{os.getenv('MARIADB_HOSTNAME', 'localhost')}:{db_port()}/"
         f"{os.getenv(db_name_env, db_name_default)}"
     )
 
