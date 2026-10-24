@@ -1,10 +1,25 @@
+import atexit
 import os
+import shutil
 import sys
 import importlib
+import tempfile
 from dotenv import dotenv_values, find_dotenv, load_dotenv
+from flask import Flask
 from splent_framework.utils.path_utils import PathUtils
 
 load_dotenv()
+
+#: The variables that place the files a product keeps, which a test app
+#: takes from its own store (:func:`test_store`): PROTECTED_UPLOADS_DIR for
+#: what the app serves behind an access check, UPLOADS_DIR for the folders
+#: uploads wait in.
+STORE_VARIABLES = {
+    "PROTECTED_UPLOADS_DIR": "protected_uploads",
+    "UPLOADS_DIR": "uploads",
+}
+
+_store = None
 
 
 def _workspace_env() -> dict:
@@ -32,10 +47,54 @@ def _load_product_env(dotenv_path: str) -> None:
             os.environ[key] = value
 
 
+def test_store() -> str:
+    """The temporary directory the test apps of this process keep their
+    files in, made on first use and removed when the process ends."""
+    global _store
+    if _store is None:
+        _store = tempfile.mkdtemp(prefix="splent-test-store-")
+        atexit.register(shutil.rmtree, _store, True)
+    return _store
+
+
+def _isolate_store(app, store: str) -> None:
+    """Point every place APP keeps files at STORE.
+
+    The test app is the product's, and it used to keep the product's files:
+    its instance folder (where protected uploads go when
+    PROTECTED_UPLOADS_DIR is empty), the folders its .env names, and the
+    uploads of its static folder. A test that deleted a dataset sent the
+    development app's files of the same id, which the test database repeats,
+    to the trash. Each variable of STORE_VARIABLES is a folder of the store,
+    and so is what the app's config says for it; a test that wants a folder
+    of its own still sets the variable. The static folder becomes one in
+    the store whose entries are links to the product's, but for uploads,
+    which is empty.
+    """
+    app.instance_path = os.path.join(store, "instance")
+    for variable in STORE_VARIABLES:
+        if app.config.get(variable):
+            app.config[variable] = os.environ[variable]
+    original = app.static_folder
+    if not original or not os.path.isdir(original):
+        return
+    static = os.path.join(store, "static")
+    if not os.path.isdir(static):
+        os.makedirs(os.path.join(static, "uploads"))
+        for entry in os.listdir(original):
+            if entry != "uploads":
+                os.symlink(os.path.join(original, entry), os.path.join(static, entry))
+    app.static_folder = static
+
+
 def get_create_app_in_testing_mode():
     """
     Import the active product's module and return create_app("testing").
     Used by splent_framework fixtures — no dependency on splent_cli required.
+
+    The app keeps its files in a temporary store of the test process
+    (:func:`test_store`), never where the product keeps them, whatever the
+    product's .env or the container's environment says.
     """
     module_name = os.getenv("SPLENT_APP")
     if not module_name:
@@ -44,6 +103,9 @@ def get_create_app_in_testing_mode():
     dotenv_path = PathUtils.get_app_env_file()
     if os.path.exists(dotenv_path):
         _load_product_env(dotenv_path)
+    store = test_store()
+    for variable, folder in STORE_VARIABLES.items():
+        os.environ[variable] = os.path.join(store, folder)
 
     src_path = os.path.join(PathUtils.get_app_base_dir(), "src")
     if src_path not in sys.path:
@@ -57,4 +119,7 @@ def get_create_app_in_testing_mode():
     if not hasattr(mod, "create_app"):
         raise RuntimeError(f"Module '{module_name}' does not define create_app().")
 
-    return mod.create_app("testing")
+    app = mod.create_app("testing")
+    if isinstance(app, Flask):
+        _isolate_store(app, store)
+    return app

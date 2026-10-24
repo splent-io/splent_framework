@@ -31,7 +31,12 @@ def product(tmp_path, monkeypatch):
     monkeypatch.setenv("SPLENT_APP", PRODUCT)
     monkeypatch.setenv("SPLENT_ENV", "dev")
     # Recorded by monkeypatch, so whatever the loader writes is undone.
-    for key in ("MARIADB_TEST_DATABASE", "U2_ONLY_IN_PRODUCT", "U2_ALSO_IN_WORKSPACE"):
+    for key in (
+        "MARIADB_TEST_DATABASE",
+        "U2_ONLY_IN_PRODUCT",
+        "U2_ALSO_IN_WORKSPACE",
+        *app_loader.STORE_VARIABLES,
+    ):
         monkeypatch.setenv(key, "placeholder")
         monkeypatch.delenv(key)
     monkeypatch.setattr(sys, "path", list(sys.path))
