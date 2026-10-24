@@ -1,6 +1,7 @@
 from flask import Flask
 from splent_framework.assets.asset_registry import get_assets
 from splent_framework.context.context_manager import build_jinja_context
+from splent_framework.decorators.decorators import has_role
 from splent_framework.hooks.template_hooks import (
     get_template_hooks,
     render_template_hooks,
@@ -61,6 +62,11 @@ class JinjaManager:
         # installed, degrading to nothing otherwise: {% if
         # has_endpoint('edition_staff.admin_edition') %}…{% endif %}.
         self.app.jinja_env.globals["has_endpoint"] = self._has_endpoint
+        # Whether the signed-in account may open a screen role_required
+        # gates, so a template shows a link or a button only to the accounts
+        # the screen lets in: {% if has_role('admin', endpoint='x.y') %}.
+        # Pass the endpoint the link opens, so an access policy counts.
+        self.app.jinja_env.globals["has_role"] = has_role
         # The application shell's menus, resolved for the account being
         # served: the entries it may open, the current one marked, badges
         # counted. Plain data, so the shell owns all of the markup.

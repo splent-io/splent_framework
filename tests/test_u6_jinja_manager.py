@@ -9,6 +9,7 @@ import pytest
 from flask import Flask, render_template_string
 
 from splent_framework.assets.asset_registry import get_assets
+from splent_framework.decorators.decorators import has_role
 from splent_framework.hooks import template_hooks
 from splent_framework.hooks.template_hooks import (
     get_template_hooks,
@@ -41,6 +42,7 @@ DOCUMENTED_GLOBALS = {
     "user_menu_sections": user_menu_sections,
     "shell": shell,
     "csp_nonce": csp_nonce,
+    "has_role": has_role,
 }
 
 
@@ -74,13 +76,37 @@ class TestGlobals:
             assert jinja_globals.get(name) is func, name
         assert callable(jinja_globals.get("has_endpoint"))
 
-    def test_there_are_thirteen(self, app):
+    def test_there_are_fourteen(self, app):
         """The documented list, so a new global is a documentation change
         too and not only a code one."""
         JinjaManager(app)
         names = set(DOCUMENTED_GLOBALS) | {"has_endpoint"}
-        assert len(names) == 13
+        assert len(names) == 14
         assert names <= set(app.jinja_env.globals)
+
+    def test_has_role_answers_from_a_template(self, app):
+        """A link drawn only for the accounts its screen lets in. There was
+        no way to ask from a template, so features rendered such links from
+        a hook in Python."""
+        from flask_login import LoginManager, login_user
+
+        class Account:
+            is_authenticated = True
+            is_active = True
+            is_anonymous = False
+            active = True
+            role = "admin"
+
+            def get_id(self):
+                return "1"
+
+        LoginManager(app).user_loader(lambda user_id: Account())
+        JinjaManager(app)
+        source = "{{ 'in' if has_role('admin', 'staff') else 'out' }}"
+        with app.test_request_context():
+            assert render_template_string(source) == "out"
+            login_user(Account())
+            assert render_template_string(source) == "in"
 
     def test_has_endpoint_answers_for_this_products_routes(self, app):
         JinjaManager(app)
