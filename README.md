@@ -96,6 +96,24 @@ register_readiness_check("search", lambda: client.ping(), app)
 | `SPLENT_READY_PATH` | `/readyz` | Where the readiness probe answers. `off` turns it off. |
 | `SPLENT_READY_TIMEOUT` | `3` | Seconds the checks may take before the probe answers 503. While a slow check is still running, the next probes answer 503 at once. |
 
+## Degraded services and the request id
+
+A feature that catches a failure of a service it depends on, and carries on
+without it, says so. The framework logs a warning; the features that
+registered a reporter (splent_feature_observability's alerts) get the
+report too, and without one the warning is all there is, so the call is
+unconditional:
+
+```python
+from splent_framework.observability import report_degraded
+
+report_degraded("explore", "The search index is unreachable.", exc=exc)
+```
+
+`request_id()` names the request being served: the `X-Request-ID` a proxy
+set, when it looks like an id, or one made for the request. The audit trail
+and the error reports carry it.
+
 ## Background tasks
 
 `splent_framework.tasks` runs work outside the request: a feature marks a
