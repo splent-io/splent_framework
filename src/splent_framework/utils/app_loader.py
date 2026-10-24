@@ -21,6 +21,10 @@ STORE_VARIABLES = {
 
 _store = None
 
+# What the process started with, the workspace .env applied: a value a test
+# sets afterwards (monkeypatch.setenv) is the test's own, and is kept.
+_STARTING_ENV = {variable: os.environ.get(variable) for variable in STORE_VARIABLES}
+
 
 def _workspace_env() -> dict:
     """The values the workspace .env put in os.environ when this module loaded."""
@@ -57,7 +61,7 @@ def test_store() -> str:
     return _store
 
 
-def _isolate_store(app, store: str) -> None:
+def _isolate_store(app, store: str, chosen=()) -> None:
     """Point every place APP keeps files at STORE.
 
     The test app is the product's, and it used to keep the product's files:
@@ -65,16 +69,22 @@ def _isolate_store(app, store: str) -> None:
     PROTECTED_UPLOADS_DIR is empty), the folders its .env names, and the
     uploads of its static folder. A test that deleted a dataset sent the
     development app's files of the same id, which the test database repeats,
-    to the trash. Each variable of STORE_VARIABLES is a folder of the store,
-    and so is what the app's config says for it; a test that wants a folder
-    of its own still sets the variable. The static folder becomes one in
-    the store whose entries are links to the product's, but for uploads,
-    which is empty.
+    to the trash. Each variable of STORE_VARIABLES names a folder of the
+    store, unless the test set it to a folder of its own before the app was
+    built (CHOSEN, get_create_app_in_testing_mode). The app's config says
+    that folder of the test's; otherwise it is left empty, as in
+    development, so the environment decides when a file is written: the
+    store's folder, or one a test sets for itself later. A config holding
+    the store's folder, or the product's own, would beat that. The static
+    folder becomes one in the store whose entries are links to the
+    product's, but for uploads, which is empty.
     """
     app.instance_path = os.path.join(store, "instance")
     for variable in STORE_VARIABLES:
-        if app.config.get(variable):
+        if variable in chosen:
             app.config[variable] = os.environ[variable]
+        elif variable in app.config:
+            app.config[variable] = ""
     original = app.static_folder
     if not original or not os.path.isdir(original):
         return
@@ -94,18 +104,30 @@ def get_create_app_in_testing_mode():
 
     The app keeps its files in a temporary store of the test process
     (:func:`test_store`), never where the product keeps them, whatever the
-    product's .env or the container's environment says.
+    product's .env or the container's environment says. A folder a test
+    set in one of STORE_VARIABLES, to a value neither of those gave, is
+    the test's and stays.
     """
     module_name = os.getenv("SPLENT_APP")
     if not module_name:
         raise RuntimeError("SPLENT_APP is not set.")
 
     dotenv_path = PathUtils.get_app_env_file()
+    product_env = {}
     if os.path.exists(dotenv_path):
         _load_product_env(dotenv_path)
+        product_env = dotenv_values(dotenv_path)
     store = test_store()
+    chosen = set()
     for variable, folder in STORE_VARIABLES.items():
-        os.environ[variable] = os.path.join(store, folder)
+        current = os.environ.get(variable)
+        if current and current not in (
+            _STARTING_ENV[variable],
+            product_env.get(variable),
+        ):
+            chosen.add(variable)
+        else:
+            os.environ[variable] = os.path.join(store, folder)
 
     src_path = os.path.join(PathUtils.get_app_base_dir(), "src")
     if src_path not in sys.path:
@@ -121,5 +143,5 @@ def get_create_app_in_testing_mode():
 
     app = mod.create_app("testing")
     if isinstance(app, Flask):
-        _isolate_store(app, store)
+        _isolate_store(app, store, chosen)
     return app

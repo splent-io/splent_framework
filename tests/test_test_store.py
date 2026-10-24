@@ -96,14 +96,39 @@ def test_the_instance_folder_is_the_stores(product, monkeypatch):
         )
 
 
-def test_a_folder_the_products_config_names_is_replaced(product):
+def test_a_folder_the_products_config_names_is_left_to_the_environment(
+    product, monkeypatch, tmp_path
+):
+    """Empty, as in development: the store's folder decides, or one a test
+    sets later, which a config holding a folder would beat (a parameter's
+    boot copies the environment into it)."""
     product.write('app.config["PROTECTED_UPLOADS_DIR"] = "/the/real/store"')
 
     app = app_loader.get_create_app_in_testing_mode()
 
-    assert app.config["PROTECTED_UPLOADS_DIR"] == str(
-        product.store / "protected_uploads"
+    assert app.config["PROTECTED_UPLOADS_DIR"] == ""
+    with app.app_context():
+        assert protected_uploads_dir() == str(product.store / "protected_uploads")
+        monkeypatch.setenv("PROTECTED_UPLOADS_DIR", str(tmp_path / "later"))
+        assert protected_uploads_dir() == str(tmp_path / "later")
+
+
+def test_the_store_copied_into_the_config_at_boot_does_not_stick(
+    product, monkeypatch, tmp_path
+):
+    """media declares PROTECTED_UPLOADS_DIR, so the boot puts the
+    environment's value, the store's, into app.config. A test of the
+    session that points the variable at its own folder afterwards must
+    still get it (dataset's autouse store)."""
+    product.write(
+        'app.config["PROTECTED_UPLOADS_DIR"] = os.environ["PROTECTED_UPLOADS_DIR"]'
     )
+
+    app = app_loader.get_create_app_in_testing_mode()
+    monkeypatch.setenv("PROTECTED_UPLOADS_DIR", str(tmp_path / "this_test"))
+
+    with app.app_context():
+        assert protected_uploads_dir() == str(tmp_path / "this_test")
 
 
 def test_a_test_can_still_point_a_variable_at_a_folder_of_its_own(
@@ -114,6 +139,36 @@ def test_a_test_can_still_point_a_variable_at_a_folder_of_its_own(
 
     with app.app_context():
         assert protected_uploads_dir() == str(tmp_path / "mine")
+
+
+def test_a_folder_a_test_set_before_the_app_was_built_stays(
+    product, monkeypatch, tmp_path
+):
+    """dataset's tests set PROTECTED_UPLOADS_DIR and then build the app,
+    and look for the files where they said."""
+    product.write('app.config["PROTECTED_UPLOADS_DIR"] = "/the/real/store"')
+    monkeypatch.setenv("PROTECTED_UPLOADS_DIR", str(tmp_path / "mine"))
+
+    app = app_loader.get_create_app_in_testing_mode()
+
+    assert os.environ["PROTECTED_UPLOADS_DIR"] == str(tmp_path / "mine")
+    assert app.config["PROTECTED_UPLOADS_DIR"] == str(tmp_path / "mine")
+
+
+@pytest.mark.parametrize("started_with", ["", "/the/real/store"])
+def test_what_the_process_started_with_is_not_a_tests_choice(
+    product, monkeypatch, started_with
+):
+    """The web container's environment carries the product's value, empty
+    in development."""
+    monkeypatch.setitem(app_loader._STARTING_ENV, "PROTECTED_UPLOADS_DIR", started_with)
+    monkeypatch.setenv("PROTECTED_UPLOADS_DIR", started_with)
+
+    app_loader.get_create_app_in_testing_mode()
+
+    assert os.environ["PROTECTED_UPLOADS_DIR"] == str(
+        product.store / "protected_uploads"
+    )
 
 
 def test_the_static_folder_keeps_its_files_but_not_its_uploads(product):
