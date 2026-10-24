@@ -137,6 +137,17 @@ def stored_value(feature: str, field_key: str):
     return _stored_values().get(setting_key(feature, field_key))
 
 
+def stored_setting(key: str):
+    """What SettingsService holds under ``key``, raw, or None.
+
+    For a feature with an editor of its own, which stores through
+    SettingsService under keys it chooses (the theme's Appearance editor
+    keeps SITE_NAME as ``site_name``). Read from the same per-request copy
+    as the panel's fields.
+    """
+    return _stored_values().get(key)
+
+
 def _truthy(value) -> bool:
     return value is True or str(value).strip().lower() in _TRUE_WORDS
 

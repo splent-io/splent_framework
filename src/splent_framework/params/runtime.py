@@ -285,9 +285,10 @@ def param(feature: str, key: str):
 
     ``feature`` is the short name (``media``) or the package name. The value
     is the one the boot resolved into app.config, typed. A ``runtime``
-    parameter returns what an administrator stored in the settings panel
-    instead, when there is something stored and it is valid. In templates:
-    ``{{ param('media', 'MEDIA_PUBLIC_GALLERY') }}``.
+    parameter returns what an administrator stored instead, when there is
+    something stored and it is valid, whether the settings panel stored it
+    or an editor of the feature's own did (:func:`stored_keys`). In
+    templates: ``{{ param('media', 'MEDIA_PUBLIC_GALLERY') }}``.
 
     A key the feature does not declare raises LookupError: a misspelt
     parameter must fail where it is read, not read as None.
@@ -309,19 +310,45 @@ def param(feature: str, key: str):
     return value
 
 
-def _panel_value(param: Param):
-    """What the settings panel stored for a runtime parameter, or MISSING."""
+def stored_keys(param: Param) -> list[str]:
+    """The SettingsService keys a runtime parameter's value may be stored
+    under, the one asked first first.
+
+    Two ways of storing reach SettingsService. The settings panel stores a
+    field of a schema registered with register_settings under the
+    feature's key for the field, ``<feature>_<field>``
+    (settings_schema.setting_key). A feature with an editor of its own
+    stores through SettingsService directly, under the parameter's key in
+    small letters: the theme's Appearance editor keeps SITE_NAME as
+    ``site_name``. A field derived from the parameter (settings_fields) is
+    the key without the feature's prefix, so for a key that starts with its
+    feature's name the two are one: MEDIA_PUBLIC_GALLERY is
+    ``media_public_gallery`` either way.
+    """
     from splent_framework.settings import settings_schema
 
+    keys = []
     schema = settings_schema.get_schema(param.short)
-    if not schema:
-        return MISSING
-    for field in schema["fields"]:
-        if settings_schema.env_key(param.short, field) != param.key:
-            continue
-        stored = settings_schema.stored_value(param.short, field["key"])
+    for field in schema["fields"] if schema else []:
+        if settings_schema.env_key(param.short, field) == param.key:
+            keys.append(settings_schema.setting_key(param.short, field["key"]))
+    keys.append(param.key.lower())
+    return list(dict.fromkeys(keys))
+
+
+def _panel_value(param: Param):
+    """What an administrator stored for a runtime parameter, or MISSING.
+
+    The first of :func:`stored_keys` that holds something decides; a value
+    the parameter refuses is logged and passed over, and the boot's value
+    stands.
+    """
+    from splent_framework.settings import settings_schema
+
+    for stored_key in stored_keys(param):
+        stored = settings_schema.stored_setting(stored_key)
         if stored in (None, ""):
-            return MISSING
+            continue
         try:
             return param.convert(stored)
         except ParamError as e:

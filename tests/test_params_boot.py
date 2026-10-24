@@ -116,6 +116,20 @@ GALLERY = { type = "bool", bind = "runtime", label = "Public gallery" }
 UPLOAD = { type = "size", bind = "deploy" }
 """
 
+THEME = """
+[tool.splent.config]
+SITE_NAME = ""
+SITE_BRAND_MODE = "both"
+SITE_LOGO_SIZE = 40
+THEME_TOKENS = {}
+
+[tool.splent.config_schema]
+SITE_NAME = { type = "str", bind = "runtime" }
+SITE_BRAND_MODE = { type = "enum", choices = ["both", "logo", "text"], bind = "runtime" }
+SITE_LOGO_SIZE = { type = "int", min = 16, max = 200, bind = "runtime" }
+THEME_TOKENS = { type = "map", bind = "derivation" }
+"""
+
 
 class TestResolution:
     def test_the_default_is_typed(self, ws):
@@ -455,6 +469,86 @@ class TestParam:
         with app.app_context(), caplog.at_level(logging.WARNING):
             assert param(ws.short("media"), "GALLERY") is True
         assert "maybe" in caplog.text
+
+    def test_a_value_an_editor_of_its_own_stored_is_read(self, ws, monkeypatch):
+        """The theme's Appearance editor stores SITE_NAME through
+        SettingsService as site_name, and registers no schema: param() did
+        not see it, and kept the boot's value."""
+        ws.add_feature("theme", tables=THEME)
+        ws.write_product(["theme"], 'SITE_NAME = "uvlhub"\n')
+        app = boot()
+        stored = {"site_name": "My hub", "site_logo_size": "64"}
+        monkeypatch.setattr(settings_schema, "_stored_values", lambda: stored)
+        with app.app_context():
+            assert param(ws.short("theme"), "SITE_NAME") == "My hub"
+            assert param(ws.short("theme"), "SITE_LOGO_SIZE") == 64
+            # A key the editor never stored is the boot's.
+            assert param(ws.short("theme"), "SITE_BRAND_MODE") == "both"
+
+    def test_nothing_stored_is_the_boots_value(self, ws, monkeypatch):
+        ws.add_feature("theme", tables=THEME)
+        ws.write_product(["theme"], 'SITE_NAME = "uvlhub"\n')
+        app = boot()
+        monkeypatch.setattr(
+            settings_schema, "_stored_values", lambda: {"site_name": ""}
+        )
+        with app.app_context():
+            assert param(ws.short("theme"), "SITE_NAME") == "uvlhub"
+
+    def test_only_a_runtime_key_reads_what_an_editor_stored(self, ws, monkeypatch):
+        ws.add_feature("theme", tables=THEME)
+        ws.write_product(["theme"])
+        app = boot()
+        stored = {"theme_tokens": '{"primary": "#000000"}'}
+        monkeypatch.setattr(settings_schema, "_stored_values", lambda: stored)
+        with app.app_context():
+            assert param(ws.short("theme"), "THEME_TOKENS") == {}
+
+    def test_the_panels_field_is_asked_before_the_key(self, ws, monkeypatch):
+        """With a schema registered too, the panel stores the field under
+        <feature>_<field>; that one decides."""
+        ws.add_feature(
+            "media",
+            tables=MEDIA,
+            init_body="""
+            from splent_framework.settings.settings_schema import register_settings
+
+            register_settings("%s", "Media")
+            """
+            % ws.short("media"),
+        )
+        ws.write_product(["media"])
+        app = boot()
+        panel = settings_schema.setting_key(ws.short("media"), "gallery")
+        assert runtime.stored_keys(
+            runtime.current_registry().lookup(ws.short("media"), "GALLERY")
+        ) == [panel, "gallery"]
+        stored = {panel: "0", "gallery": "1"}
+        monkeypatch.setattr(settings_schema, "_stored_values", lambda: stored)
+        with app.app_context():
+            assert param(ws.short("media"), "GALLERY") is False
+        monkeypatch.setattr(settings_schema, "_stored_values", lambda: {"gallery": "0"})
+        with app.app_context():
+            assert param(ws.short("media"), "GALLERY") is False
+
+    def test_a_key_with_its_features_prefix_is_one_key(self, ws):
+        """MEDIA_PUBLIC_GALLERY of media: the panel's field is
+        public_gallery, stored as media_public_gallery, the key in small
+        letters, so both ways of storing meet."""
+        from splent_framework.params.schema import Param
+
+        gallery = Param(
+            feature="splent_feature_media",
+            key="MEDIA_PUBLIC_GALLERY",
+            type="bool",
+            bind="runtime",
+        )
+        settings_schema.register_settings(
+            "media",
+            "Media",
+            [{"key": "public_gallery", "type": "bool", "env": "MEDIA_PUBLIC_GALLERY"}],
+        )
+        assert runtime.stored_keys(gallery) == ["media_public_gallery"]
 
     def test_register_settings_without_runtime_parameters(self, ws):
         ws.add_feature(
