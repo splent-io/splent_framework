@@ -87,6 +87,20 @@ def test_raising_resolver_denies(app):
     assert resolve_file_access(item, user=None) is False
 
 
+def test_public_item_is_allowed(app):
+    assert resolve_file_access(SimpleNamespace(access="public"), user=None) is True
+
+
+def test_an_item_that_does_not_say_its_access_is_denied(app, caplog):
+    """It used to count as public: a caller that passed the wrong object
+    (a row of another model, a dict) served a file nobody had cleared."""
+    register_file_access_resolver("splent_feature_docs", lambda item, user: True)
+    item = SimpleNamespace(owner_feature="splent_feature_docs")
+
+    assert resolve_file_access(item, user=None) is False
+    assert "no access attribute" in caplog.text
+
+
 def test_restricted_item_without_resolver_is_denied(app):
     item = SimpleNamespace(access="restricted", owner_feature="splent_feature_docs")
     assert resolve_file_access(item, user=None) is False

@@ -7,7 +7,8 @@
 # serving route asks resolve_file_access() before sending a single byte.
 #
 # The contract is deny by default: a restricted file whose owner feature
-# registered no resolver, or whose resolver raises, is never served.
+# registered no resolver, or whose resolver raises, is never served, and
+# neither is an object that does not say whether it is public.
 #
 # NOTE: like the template-hook registry, _resolvers is populated once at app
 # startup (init_feature) and read-only during request handling. Registering
@@ -39,9 +40,18 @@ def resolve_file_access(item, user) -> bool:
 
     Public items are always readable. Restricted items are readable only if
     the owning feature registered a resolver and it returns truthy; a missing
-    owner, a missing resolver or a resolver error all deny.
+    owner, a missing resolver or a resolver error all deny. An item without
+    an ``access`` attribute is denied too: it used to count as public, so a
+    caller that passed the wrong object served a file nobody had cleared.
     """
-    if getattr(item, "access", "public") == "public":
+    access = getattr(item, "access", None)
+    if access is None:
+        current_app.logger.warning(
+            "file access asked for %r, which has no access attribute; denying",
+            type(item).__name__,
+        )
+        return False
+    if access == "public":
         return True
     owner = getattr(item, "owner_feature", None)
     resolver = _resolvers.get(owner) if owner else None
