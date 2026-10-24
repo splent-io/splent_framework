@@ -1,16 +1,32 @@
 import pytest
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 from splent_framework.db import db
 from splent_framework.decorators.decorators import isolated_access_policies
+from splent_framework.managers.migration_manager import SPLENT_MIGRATIONS_TABLE
 from splent_framework.utils.app_loader import get_create_app_in_testing_mode
 
 
 def _reset_db():
-    """Drop and recreate all tables. Disables FK checks for MariaDB."""
+    """Drop every table of the test database and create the app's.
+    Disables FK checks for MariaDB.
+
+    The test database is shared: a product's tests and the neutral app of
+    a feature's release gate, which loads a few features, run against the
+    same one. Dropping only the app's own tables left the other apps'
+    behind, with the rows their last test left, and those pointed at the
+    ids the reset hands out again: a neutral app recreated ``user``, the
+    user_profile row of the previous product run then named its new user
+    1, and deleting that account failed on the foreign key. splent_migrations,
+    which the app made when it started, stays.
+    """
     db.session.remove()
     with db.engine.connect() as conn:
         conn.execute(text("SET FOREIGN_KEY_CHECKS=0"))
         db.metadata.drop_all(bind=conn)
+        quote = conn.dialect.identifier_preparer.quote
+        for name in inspect(conn).get_table_names():
+            if name != SPLENT_MIGRATIONS_TABLE:
+                conn.execute(text(f"DROP TABLE {quote(name)}"))
         conn.execute(text("SET FOREIGN_KEY_CHECKS=1"))
         db.metadata.create_all(bind=conn)
         conn.commit()
