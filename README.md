@@ -96,6 +96,18 @@ register_readiness_check("search", lambda: client.ping(), app)
 | `SPLENT_READY_PATH` | `/readyz` | Where the readiness probe answers. `off` turns it off. |
 | `SPLENT_READY_TIMEOUT` | `3` | Seconds the checks may take before the probe answers 503. While a slow check is still running, the next probes answer 503 at once. |
 
+A feature that alerts someone when the app stops being ready registers a
+listener, told after every probe with the names of the checks that failed
+(empty when ready; a check that had not answered when the probe gave up
+counts as failed). It runs in the probe's thread, so it hands anything slow
+to a thread of its own:
+
+```python
+from splent_framework.health import register_readiness_listener
+
+register_readiness_listener("alerts", lambda failed: ..., app)
+```
+
 ## Degraded services and the request id
 
 A feature that catches a failure of a service it depends on, and carries on

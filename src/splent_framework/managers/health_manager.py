@@ -36,6 +36,21 @@ that has not finished in ``SPLENT_READY_TIMEOUT`` seconds (3 by default)
 answers 503. While a slow check is still running, the next probes answer
 503 at once instead of piling up more threads on the same hung service.
 
+Whoever probes (the container's healthcheck, autodeploy, an outside
+monitor) learns only yes or no. A feature that wants to know which check
+failed, to alert someone, registers a listener, told after every probe
+with the names of the checks that failed, an empty list when the app is
+ready::
+
+    from splent_framework.health import register_readiness_listener
+
+    register_readiness_listener("alerts", lambda failed: ..., app)
+
+A check that had not finished when the probe gave up counts as failed. The
+listener runs in the probe's thread, in an app context, so it returns at
+once and hands anything slow (a message to send) to a thread of its own; a
+listener that raises is logged and changes nothing in the answer.
+
 Settings, read from the environment first and the product config second:
 
 ``SPLENT_HEALTH_PATH``, ``SPLENT_READY_PATH``
@@ -60,6 +75,7 @@ DEFAULT_READY_PATH = "/readyz"
 DEFAULT_READY_TIMEOUT = 3.0
 
 CHECKS_KEY = "splent_readiness_checks"
+LISTENERS_KEY = "splent_readiness_listeners"
 _OFF = {"off", "false", "0", "none"}
 
 
@@ -77,9 +93,29 @@ def readiness_checks(app) -> dict:
     return dict(app.extensions.get(CHECKS_KEY, {}))
 
 
-def run_readiness_checks(app) -> list[str]:
-    """Run every check in an app context. Returns the names that failed."""
-    failed = []
+def register_readiness_listener(name: str, listener, app=None) -> None:
+    """Call ``listener(failed)`` after every readiness probe, with the names
+    of the checks that failed (empty when the app is ready). A second call
+    with the same name replaces the first."""
+    if app is None:
+        from flask import current_app
+
+        app = current_app._get_current_object()
+    app.extensions.setdefault(LISTENERS_KEY, {})[name] = listener
+
+
+def readiness_listeners(app) -> dict:
+    return dict(app.extensions.get(LISTENERS_KEY, {}))
+
+
+def run_readiness_checks(app, finished=None, failed=None) -> list[str]:
+    """Run every check in an app context. Returns the names that failed.
+
+    ``finished`` and ``failed``, when given, are lists filled as the checks
+    run, so whoever stops waiting knows which ones never answered.
+    """
+    finished = [] if finished is None else finished
+    failed = [] if failed is None else failed
     with app.app_context():
         for name, check in readiness_checks(app).items():
             try:
@@ -92,7 +128,21 @@ def run_readiness_checks(app) -> list[str]:
                     logger.warning("Readiness check %r said not ready.", name)
             if not ok:
                 failed.append(name)
-    return failed
+            finished.append(name)
+    return list(failed)
+
+
+def tell_readiness_listeners(app, failed) -> None:
+    """Give every listener the outcome of a probe. Never raises."""
+    listeners = readiness_listeners(app)
+    if not listeners:
+        return
+    with app.app_context():
+        for name, listener in listeners.items():
+            try:
+                listener(list(failed))
+            except Exception:
+                logger.exception("The readiness listener %r failed.", name)
 
 
 def _database_check():
@@ -177,22 +227,29 @@ class HealthMiddleware:
             logger.warning("Readiness probe: the previous one is still running.")
             return False
         outcome = {}
+        finished, failed = [], []
 
         def run():
             try:
-                outcome["failed"] = run_readiness_checks(self.app)
+                outcome["failed"] = run_readiness_checks(self.app, finished, failed)
             finally:
                 self._running.release()
 
         worker = threading.Thread(target=run, name="splent-readyz", daemon=True)
         worker.start()
         worker.join(self.timeout)
-        if worker.is_alive():
-            logger.warning(
-                "Readiness probe: the checks did not finish in %ss.", self.timeout
-            )
+        if worker.is_alive() or "failed" not in outcome:
+            if worker.is_alive():
+                logger.warning(
+                    "Readiness probe: the checks did not finish in %ss.", self.timeout
+                )
+            unfinished = [
+                name for name in readiness_checks(self.app) if name not in finished
+            ]
+            tell_readiness_listeners(self.app, [*failed, *unfinished])
             return False
-        return "failed" in outcome and not outcome["failed"]
+        tell_readiness_listeners(self.app, outcome["failed"])
+        return not outcome["failed"]
 
     @staticmethod
     def _answer(environ, start_response, ok):
