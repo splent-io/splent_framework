@@ -12,7 +12,10 @@
 # Setting keys are namespaced as "<feature>_<field>" automatically, so features
 # never collide. Cleared per app at feature-load (like the nav/asset registries).
 
+import logging
 import re
+
+logger = logging.getLogger(__name__)
 
 _schemas: dict = {}
 
@@ -26,7 +29,7 @@ FIELD_TYPES = ("bool", "int", "text", "color", "select")
 
 
 def register_settings(
-    feature: str, title: str, fields: list, icon: str = "sliders"
+    feature: str, title: str, fields: list | None = None, icon: str = "sliders"
 ) -> None:
     """Declare a feature's admin-editable settings.
 
@@ -41,6 +44,10 @@ def register_settings(
             defaults to ``<FEATURE>_<KEY>`` uppercased. State it whenever the
             variable is not named after the feature: the theme's ``site_name``
             field shadows ``SITE_NAME``, not ``THEME_SITE_NAME``.
+            Left out, the fields are the feature's ``bind = "runtime"``
+            parameters in its [tool.splent.config_schema]
+            (splent_framework.params.settings_fields), so the panel is
+            declared once, with the parameters.
         icon: feather icon name for the sidebar entry.
 
     A field should shadow a variable the feature also declares under
@@ -49,6 +56,16 @@ def register_settings(
     decided before the app started, the panel is what somebody changed
     afterwards without asking anybody.
     """
+    if fields is None:
+        from splent_framework.params.runtime import settings_fields
+
+        fields = settings_fields(feature)
+        if not fields:
+            raise ValueError(
+                f"register_settings({feature!r}) has no fields, and {feature} "
+                'declares no bind = "runtime" parameter in its '
+                "[tool.splent.config_schema] to take them from"
+            )
     _schemas[feature] = {
         "feature": feature,
         "title": title,
@@ -115,30 +132,68 @@ def _stored_values() -> dict:
     return values
 
 
+def stored_value(feature: str, field_key: str):
+    """What the panel stored for one field, raw, or None."""
+    return _stored_values().get(setting_key(feature, field_key))
+
+
 def _truthy(value) -> bool:
     return value is True or str(value).strip().lower() in _TRUE_WORDS
 
 
+#: The words read as "off". Anything else that is not "on" is read as off
+#: too, as it always was, but said in the log.
+_FALSE_WORDS = {"0", "false", "no", "off", ""}
+
+
+def _unreadable(field: dict, raw, fallback) -> None:
+    """Say that a value of the wrong type was replaced. It used to happen
+    without a word, so a typo in the panel or the .env looked like the
+    feature ignoring the setting."""
+    logger.warning(
+        "Setting %s is %r, which is not a valid %s. Using %r instead.",
+        field.get("env") or field.get("key"),
+        raw,
+        field.get("type"),
+        fallback,
+    )
+
+
 def _cast(field: dict, raw):
-    """Coerce a stored raw string to the field's type, falling back to default."""
+    """Coerce a stored raw string to the field's type, falling back to default.
+
+    A value that cannot be read as the type falls back as before, and is
+    logged. A field taken from a [tool.splent.config_schema] parameter has
+    already been checked at boot, where a wrong type stops the app.
+    """
     t = field.get("type")
     default = field.get("default")
     if t == "bool":
-        return _truthy(default if raw is None else raw)
+        value = default if raw is None else raw
+        if value is not None and not isinstance(value, bool):
+            if str(value).strip().lower() not in _TRUE_WORDS | _FALSE_WORDS:
+                _unreadable(field, value, False)
+        return _truthy(value)
     if t == "int":
         try:
             return int(raw)
         except (TypeError, ValueError):
             try:
-                return int(default)
+                fallback = int(default)
             except (TypeError, ValueError):
-                return 0
+                fallback = 0
+            if raw not in (None, ""):
+                _unreadable(field, raw, fallback)
+            return fallback
     if t == "color":
         # Only a string can be a color. Anything else, an int a config.py
         # computed for instance, falls back instead of raising in a template.
         if isinstance(raw, str) and _COLOR.match(raw):
             return raw
-        return default if default else "#000000"
+        fallback = default if default else "#000000"
+        if raw not in (None, ""):
+            _unreadable(field, raw, fallback)
+        return fallback
     # text / select
     if isinstance(raw, (list, tuple)):
         # A feature's config.py has often already split a comma separated

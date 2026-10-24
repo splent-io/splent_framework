@@ -35,6 +35,8 @@ from splent_framework.refinement.parser import (
     parse_refinement,
 )
 from splent_framework.refinement.validator import validate_refinements
+from splent_framework.params import runtime as params_runtime
+from splent_framework.params.schema import FeatureParams, parse_schema
 
 __all__ = ["FeatureManager", "FeatureError", "FeatureRef"]
 
@@ -53,7 +55,9 @@ logger = logging.getLogger(__name__)
 #          "extensible": {<[tool.splent.contract.extensible] as JSON>}}}}
 #
 # "refinement" and "extensible" are optional; a feature listed with neither
-# simply declares none.
+# simply declares none. So is "config_schema", the feature's
+# [tool.splent.config_schema] with every default filled in and no secret's
+# (splent_framework.params.schema.Param.as_dict).
 CONTRACTS_SNAPSHOT = "splent.contracts.json"
 CONTRACTS_FORMAT = 1
 
@@ -64,6 +68,8 @@ class _Contracts:
 
     # package name -> (extensible raw, refinement raw)
     by_name: dict[str, tuple[object, object]] = field(default_factory=dict)
+    # package name -> its [tool.splent.config_schema], parsed
+    params: dict[str, FeatureParams] = field(default_factory=dict)
     # features found in no source
     missing: list[str] = field(default_factory=list)
 
@@ -127,6 +133,7 @@ class FeatureManager:
         clear_menus()
         clear_assets()
         clear_settings_schemas()
+        params_runtime.clear()
         clear_file_access_resolvers()
         clear_search_sources()
 
@@ -146,6 +153,9 @@ class FeatureManager:
         ordered = self._order_resolver.resolve(
             features_raw, uvl_path, refines=contracts.refines()
         )
+
+        # ── Parameters: declared before any feature loads ───────────────
+        self._install_params(product_dir, contracts)
 
         # ── Refinement: collect, validate, populate registry ────────────
         self._setup_refinement_registry(
@@ -346,6 +356,32 @@ class FeatureManager:
             return True
         return any(os.path.isdir(os.path.join(p, "migrations")) for p in paths)
 
+    def _install_params(self, product_dir: str, contracts: "_Contracts") -> None:
+        """Give the app the parameters its features declare and the values
+        the product decides in [tool.splent.config].
+
+        Each feature's are resolved as it loads (FeatureIntegrator). A
+        declaration that cannot be used stops the boot, in strict and lenient
+        mode alike, like a refinement that does not validate: the feature
+        would read values nobody checked.
+        """
+        product = PyprojectReader.for_product(product_dir).splent_config.get(
+            "config", {}
+        )
+        registry = params_runtime.ParamRegistry(
+            product if isinstance(product, dict) else {}
+        )
+        errors = []
+        for name, declared in contracts.params.items():
+            errors.extend(f"{name}: {e}" for e in declared.errors)
+            registry.add(declared)
+        if errors:
+            raise FeatureError(
+                "[tool.splent.config_schema] cannot be used:\n"
+                + "\n".join(f"  - {e}" for e in errors)
+            )
+        params_runtime.install(self._app, registry)
+
     def _read_contracts(self, product_dir: str, entries: list[str]) -> "_Contracts":
         """Each feature's ``(extensible_raw, refinement_raw)``, read once.
 
@@ -358,11 +394,15 @@ class FeatureManager:
         contracts = _Contracts()
         for entry in entries:
             ref = self._parser.parse(entry)
-            found = self._read_feature_contract(features_dir, ref, snapshot)
+            found = self._read_feature_declarations(features_dir, ref, snapshot)
             if found is None:
                 contracts.missing.append(ref.name)
             else:
-                contracts.by_name[ref.name] = found
+                ext_raw, ref_raw, schema_raw, config_raw = found
+                contracts.by_name[ref.name] = (ext_raw, ref_raw)
+                contracts.params[ref.name] = parse_schema(
+                    ref.name, schema_raw, config_raw
+                )
         return contracts
 
     def _setup_refinement_registry(
@@ -587,6 +627,16 @@ class FeatureManager:
     ) -> tuple[object, object] | None:
         """Return ``(extensible_raw, refinement_raw)`` for a feature, or None
         when neither its pyproject.toml nor the snapshot has it."""
+        found = self._read_feature_declarations(features_dir, ref, snapshot)
+        return None if found is None else found[:2]
+
+    def _read_feature_declarations(
+        self, features_dir: str, ref: FeatureRef, snapshot: dict
+    ) -> tuple[object, object, object, object] | None:
+        """:meth:`_read_feature_contract` and the feature's parameters:
+        ``(extensible_raw, refinement_raw, schema_raw, config_raw)``.
+        ``schema_raw`` is None for a feature that declares no
+        [tool.splent.config_schema]."""
         data = self._read_feature_pyproject(features_dir, ref)
         if data is not None:
             splent = data.get("tool", {}).get("splent", {})
@@ -598,13 +648,23 @@ class FeatureManager:
                 if isinstance(contract, dict)
                 else contract
             )
-            return ext_raw, splent.get("refinement", {})
+            return (
+                ext_raw,
+                splent.get("refinement", {}),
+                splent.get("config_schema"),
+                splent.get("config"),
+            )
 
         item = snapshot.get(ref.name)
         if item is None:
             return None
         self._warn_if_snapshot_stale(ref, item)
-        return item.get("extensible") or {}, item.get("refinement") or {}
+        return (
+            item.get("extensible") or {},
+            item.get("refinement") or {},
+            item.get("config_schema"),
+            None,
+        )
 
     def _warn_if_snapshot_stale(self, ref: FeatureRef, item: dict) -> None:
         """The snapshot describes the version product:build saw. Say so when

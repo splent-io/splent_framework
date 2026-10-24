@@ -324,7 +324,9 @@ class FeatureIntegrator:
     """Run Flask integration hooks for a loaded feature module.
 
     Responsibilities (in order):
-      1. Inject feature configuration via ``<feature>.config.inject_config(app)``
+      1. Inject feature configuration via ``<feature>.config.inject_config(app)``,
+         then resolve the parameters it declares in [tool.splent.config_schema]
+         (splent_framework.params.runtime)
       2. Apply the model mixins this feature declares as a refiner
       3. Call ``<feature>.init_feature(app)`` if present
       4. Log service overrides from the RefinementRegistry
@@ -344,7 +346,9 @@ class FeatureIntegrator:
 
     def integrate(self, module, import_name: str) -> None:
         """Run all integration steps for the given feature module."""
+        earlier = dict(self._app.extensions.get("splent_config_trace", {}))
         self._inject_config(import_name)
+        self._resolve_params(import_name, earlier)
         self._apply_model_extensions(import_name)
         self._call_init(module, import_name)
         self._apply_service_overrides(import_name)
@@ -503,6 +507,23 @@ class FeatureIntegrator:
             self._trace_config_changes(snapshot, import_name)
         elif self._strict:
             raise FeatureError(f"{import_name}.config lacks inject_config(app)")
+
+    def _resolve_params(self, import_name: str, earlier: dict) -> None:
+        """Put the typed value of every parameter the feature declares in
+        app.config, replacing what its inject_config wrote for those keys.
+
+        A feature without [tool.splent.config_schema] is left as its
+        inject_config configured it. A value a parameter refuses is a
+        FeatureError in both modes: the feature would run on a value nobody
+        chose.
+        """
+        from splent_framework.params import runtime
+        from splent_framework.params.schema import ParamError
+
+        try:
+            runtime.resolve_feature(self._app, import_name, earlier)
+        except ParamError as e:
+            raise FeatureError(str(e)) from e
 
     def _trace_config_changes(self, snapshot: dict, source: str) -> None:
         """Record which config keys *source* added or changed, and undo a

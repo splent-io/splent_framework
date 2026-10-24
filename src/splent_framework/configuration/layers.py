@@ -36,6 +36,12 @@ product's ``config.py`` for any key a feature declares. A product decides a
 feature's key in its own ``[tool.splent.config]``, which that merge puts
 above the feature's; ``config.py`` is for the keys no feature reads from the
 environment.
+
+A key a feature declares in ``[tool.splent.config_schema]`` is resolved by
+the framework instead (splent_framework.params.runtime), with the same
+layers and one more fact: it knows the default, so an environment value
+that only carries the merged default no longer beats the product's
+``config.py``, and drift is marked only for a ``bind = "derivation"`` key.
 """
 
 import os

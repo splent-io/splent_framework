@@ -8,6 +8,7 @@ from splent_framework.hooks.template_hooks import (
 from splent_framework.i18n import localized
 from splent_framework.layout.shells import shell
 from splent_framework.managers.security_headers_manager import csp_nonce
+from splent_framework.params.runtime import param
 from splent_framework.nav.menu_registry import (
     menu,
     menu_sections,
@@ -50,6 +51,11 @@ class JinjaManager:
         # the panel would appear to do nothing.
         self.app.jinja_env.globals["feature_setting"] = setting_value
         self.app.jinja_env.globals["feature_settings"] = get_config
+        # A parameter a feature declares in [tool.splent.config_schema],
+        # typed, and from the panel for a runtime one:
+        # {{ param('media', 'MEDIA_PUBLIC_GALLERY') }}. A key the feature
+        # does not declare fails the render instead of reading as nothing.
+        self.app.jinja_env.globals["param"] = param
         # Whether a URL endpoint exists in this product's derivation. Lets one
         # feature's template link to another's route only when that feature is
         # installed, degrading to nothing otherwise: {% if
