@@ -88,7 +88,22 @@ def ws(tmp_path, monkeypatch):
     saved_path = list(sys.path)
     monkeypatch.setitem(sys.modules, "splent_cli.utils.lifecycle", None)
     clear_registry()
-    for key in ("GALLERY", "UPLOAD", "FORMS", "TOKEN", "LIMIT", "MODE", "LABELS"):
+    # Every key the fixtures declare: the suite may run where a product's
+    # environment carries some of them (the release gate runs it in the
+    # product's web container, which has theme's SITE_* and THEME_TOKENS).
+    for key in (
+        "GALLERY",
+        "UPLOAD",
+        "FORMS",
+        "TOKEN",
+        "LIMIT",
+        "MODE",
+        "LABELS",
+        "SITE_NAME",
+        "SITE_BRAND_MODE",
+        "SITE_LOGO_SIZE",
+        "THEME_TOKENS",
+    ):
         monkeypatch.delenv(key, raising=False)
     yield Workspace(tmp_path, monkeypatch)
     sys.path[:] = saved_path
