@@ -25,30 +25,20 @@ dependencies = [
     "redis==5.2.1",
     "pymysql==1.1.1",
     "psutil==6.1.1",
-    # Not imported by the framework any more. Kept because released
-    # splent_feature_auth and splent_feature_apikeys import pytz without
-    # declaring it; drop it once those features declare it themselves.
     "pytz==2024.2",
     "flask-babel==4.0.0",
     "markdown-it-py[linkify]>=3.0",
     "mdit-py-plugins>=0.4",
-    # rich_text passes attribute_filter and markdown passes
-    # set_tag_attribute_values. The suite passes on 0.3.0 and 0.3.7.
     "nh3>=0.3",
     "pygments>=2.17"
 ]
 
 [project.optional-dependencies]
-# The rq mode of splent_framework.tasks: a product that runs a worker
-# container installs splent_framework[rq] in its image.
 rq = ["rq>=2.0,<3"]
 dev = [
     "pytest>=8.3",
     "pytest-cov>=6.0",
-    # splent_framework.locust.common, imported by feature locustfiles in the
-    # product's dev image (which installs splent_framework[dev]).
     "Faker>=33.0",
-    # The tests of the rq mode run a real worker on an in-memory Redis.
     "rq>=2.0,<3",
     "fakeredis[lua]>=2.20",
 ]
@@ -59,8 +49,6 @@ package-dir = { "" = "src" }
 [tool.setuptools.packages.find]
 where = ["src"]
 
-# The framework's own catalog (the 403 page it draws). Without this the
-# wheel would ship the code and leave the Spanish copy behind.
 [tool.setuptools.package-data]
 splent_framework = ["translations/*.pot", "translations/*/LC_MESSAGES/*.po", "translations/*/LC_MESSAGES/*.mo"]
 
