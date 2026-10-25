@@ -129,8 +129,16 @@ def remove_template_hook(name: str, func) -> None:
 
 
 def get_template_hooks(name: str) -> list:
-    """Callbacks for a slot, ordered by their registration `order`."""
-    return [entry[1] for entry in sorted(_hooks.get(name, []), key=_sort_key)]
+    """Callbacks for a slot, ordered by their registration `order`.
+
+    In a request, the features that own them count as drawn in the page,
+    for its Content-Security-Policy (managers/csp.py): the template calls
+    every callback it gets.
+    """
+    entries = sorted(_hooks.get(name, []), key=_sort_key)
+    for entry in entries:
+        _painted(entry)
+    return [entry[1] for entry in entries]
 
 
 def render_template_hooks(name: str):
@@ -146,9 +154,11 @@ def render_template_hooks(name: str):
     from markupsafe import Markup
 
     parts = []
-    for func in get_template_hooks(name):
-        out = func()
+    for entry in sorted(_hooks.get(name, []), key=_sort_key):
+        out = entry[1]()
         if out:
+            # Only a callback that drew something counts as drawn in the page.
+            _painted(entry)
             parts.append(str(out))
     return Markup("".join(parts))
 
@@ -263,6 +273,14 @@ def _undeclared_message(feature: str, name: str, base: str | None) -> str:
         "register_template_hook instead, or declare the refinement in "
         "[tool.splent.refinement] of its pyproject.toml."
     )
+
+
+def _painted(entry) -> None:
+    owner = entry[2] if len(entry) > 2 else ""
+    if owner.startswith("splent_feature_"):
+        from splent_framework.assets.feature_assets import mark_painted
+
+        mark_painted(owner)
 
 
 def _module(func) -> str:

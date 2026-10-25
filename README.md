@@ -62,6 +62,7 @@ again after the features load.
 | `SPLENT_HSTS_INCLUDE_SUBDOMAINS`, `SPLENT_HSTS_PRELOAD` | `false` | The optional HSTS directives. |
 | `SPLENT_CONTENT_SECURITY_POLICY` | none | A Content-Security-Policy to send. Opt in, since existing templates use inline scripts. |
 | `SPLENT_CSP_REPORT_ONLY` | `false` | Send that policy as `Content-Security-Policy-Report-Only` to try it first. |
+| `SPLENT_CSP` | `auto` | Without a policy written above, every HTML page gets one composed from the features it drew, with the request's nonce, as `Content-Security-Policy-Report-Only`. `auto` turns it on when the product has a `[tool.splent.csp]` table, where it approves what its features ask to add; `report-only` turns it on anyway, `off` sends nothing. Enforcing it comes later. |
 | `SPLENT_ASSET_MAX_AGE` | `31536000` | How long a versioned asset (`?v=<mtime>`) may be cached. `0` turns it off. |
 | `SPLENT_ASSET_VERSIONING` | `true` | Add `?v=<mtime>` to the asset URLs `url_for` builds. |
 

@@ -9,6 +9,11 @@ for as long as it likes. A versioned response is therefore sent with
 ``Cache-Control: public, max-age=<a year>, immutable`` and a returning
 visitor fetches no stylesheet or script at all.
 
+A bundle the SPLENT toolchain built (``assets/dist`` of a feature with a
+``assets/meta/manifest.json``) is drawn by ``feature_script`` with ``?v=``
+the start of its sha256 instead, which the manifest records and which is
+the same on every replica, and that version is cached the same way.
+
 Only a URL whose version matches the file served is cached this way. An
 unversioned URL, or one with a stale or made up version, keeps Flask's
 default (revalidate every time), so nothing written before this, and no
@@ -143,9 +148,15 @@ class StaticCacheManager:
         max_age = _max_age(app)
         if not max_age:
             return response
-        version = asset_version(request.endpoint, request.view_args or {}, app)
+        values = request.view_args or {}
+        version = asset_version(request.endpoint, values, app)
         if version is None or str(version) != requested:
-            return response
+            # A bundle the SPLENT toolchain built carries the start of its
+            # content hash instead, from its feature's manifest.
+            from splent_framework.assets.feature_assets import dist_version
+
+            if dist_version(request.endpoint, values, app) != requested:
+                return response
         cache = response.cache_control
         cache.no_cache = None
         cache.public = True

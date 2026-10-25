@@ -1,5 +1,6 @@
 from flask import Flask
-from splent_framework.assets.asset_registry import get_assets
+from splent_framework.assets.asset_registry import get_assets, render_assets
+from splent_framework.assets.feature_assets import feature_script, feature_style
 from splent_framework.context.context_manager import build_jinja_context
 from splent_framework.decorators.decorators import has_role
 from splent_framework.hooks.template_hooks import (
@@ -41,6 +42,13 @@ class JinjaManager:
         # cannot tell an empty contribution from an absent one.
         self.app.jinja_env.globals["render_template_hooks"] = render_template_hooks
         self.app.jinja_env.globals["get_assets"] = get_assets
+        self.app.jinja_env.globals["render_assets"] = render_assets
+        # A feature's bundle as its build wrote it (assets/meta/manifest.json):
+        # {{ feature_script('uploads') }} draws the providers it consumes
+        # first, the integrity of a production build and the CSP nonce, and
+        # {{ feature_style('uploads') }} its stylesheet.
+        self.app.jinja_env.globals["feature_script"] = feature_script
+        self.app.jinja_env.globals["feature_style"] = feature_style
         # Product-supplied strings that still have to follow the language
         # switcher. A feature translates its own text through gettext; a
         # value the product wrote in its .env cannot be in any catalog, and

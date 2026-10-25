@@ -19,16 +19,46 @@
 # default, and a shell that asks for its assets without naming itself gets
 # exactly what the public shell always got.
 
+#
+# An asset is global (every page of its shell, as always) or scoped to its
+# blueprint: a library whose stylesheet styles global class names belongs
+# only on the pages of the feature that uses it. A bundle the SPLENT
+# toolchain built (subfolder="dist") takes its type, its integrity and its
+# version from the feature's assets/meta/manifest.json.
+
 #: The shells an asset can be registered for. "both" serves either shell.
 ASSET_SHELLS = ("public", "app", "both")
 #: The shells that render pages and ask for their assets.
 RENDERING_SHELLS = ("public", "app")
+#: Where an asset loads: every page of its shell, or its blueprint's pages.
+ASSET_SCOPES = ("global", "blueprint")
+#: How a script loads.
+SCRIPT_TYPES = ("classic", "module")
 
 _assets: list = []
 
 
+class Asset(str):
+    """An asset's URL, as get_assets returns it, which still reads as the
+    plain string it always was. ``type`` is "classic" or "module" for a
+    script, ``integrity`` its ``sha384-…`` when a production build says it,
+    and ``feature`` the blueprint that serves it."""
+
+    type: str | None = None
+    integrity: str | None = None
+    feature: str | None = None
+
+
 def register_asset(
-    kind: str, endpoint: str, order: int = 100, *, shell: str = "public", **params
+    kind: str,
+    endpoint: str,
+    order: int = 100,
+    *,
+    shell: str = "public",
+    scope: str = "global",
+    type: str | None = None,
+    integrity: str | None = None,
+    **params,
 ) -> None:
     """Declare a static asset served by a feature blueprint's asset route.
 
@@ -40,11 +70,19 @@ def register_asset(
         shell: the shell that loads it, "public" (the default), "app" or
             "both". Keyword only, so it can never be read as a url_for
             argument.
+        scope: "global" (the default), every page of its shell, or
+            "blueprint", only the pages the endpoint's blueprint serves.
+        type: "classic" or "module", for a script. Unset, a bundle takes it
+            from its feature's manifest, and anything else is classic.
+        integrity: the ``sha384-…`` the browser checks the file against.
+            Unset, a bundle of a production build takes it from its
+            feature's manifest.
         **params: url_for params for the asset route, e.g.
             subfolder="css", filename="slider.css".
 
     Raises:
-        ValueError: when ``shell`` is not one of :data:`ASSET_SHELLS`.
+        ValueError: when ``shell``, ``scope`` or ``type`` is not one of
+        :data:`ASSET_SHELLS`, :data:`ASSET_SCOPES` or :data:`SCRIPT_TYPES`.
 
     Registering the same asset again keeps the first registration. When the
     second one names the other shell, the asset serves both, so a skin that
@@ -57,6 +95,16 @@ def register_asset(
         raise ValueError(
             f"register_asset({kind!r}, {endpoint!r}): shell must be 'public', "
             f"'app' or 'both', not {shell!r}"
+        )
+    if scope not in ASSET_SCOPES:
+        raise ValueError(
+            f"register_asset({kind!r}, {endpoint!r}): scope must be 'global' or "
+            f"'blueprint', not {scope!r}"
+        )
+    if type is not None and type not in SCRIPT_TYPES:
+        raise ValueError(
+            f"register_asset({kind!r}, {endpoint!r}): type must be 'classic' or "
+            f"'module', not {type!r}"
         )
     key = (kind, endpoint, tuple(sorted(params.items())))
     for a in _assets:
@@ -72,6 +120,9 @@ def register_asset(
             "params": params,
             "order": order,
             "shell": shell,
+            "scope": scope,
+            "type": type,
+            "integrity": integrity,
         }
     )
 
@@ -90,13 +141,16 @@ def get_assets(kind: str, *, shell: str = "public") -> list:
     Raises:
         ValueError: when ``shell`` is not one of :data:`RENDERING_SHELLS`.
     """
-    from flask import url_for
+    from flask import has_request_context, request, url_for
+
+    from splent_framework.assets import feature_assets
 
     if shell not in RENDERING_SHELLS:
         raise ValueError(
             f"get_assets({kind!r}): shell must be 'public' or 'app', the shell "
             f"rendering the page, not {shell!r}"
         )
+    blueprint = request.blueprint if has_request_context() else None
     seen = set()
     out = []
     for a in sorted(_assets, key=lambda x: (x["order"], x["endpoint"])):
@@ -104,8 +158,20 @@ def get_assets(kind: str, *, shell: str = "public") -> list:
             continue
         if a.get("shell", "public") not in (shell, "both"):
             continue
+        feature = a["endpoint"].rsplit(".", 1)[0]
+        if a.get("scope") == "blueprint" and feature != blueprint:
+            continue
+        manifest = filename = None
+        params = dict(a["params"])
+        if params.get("subfolder") == "dist" and "v" not in params:
+            # A bundle's version is its content hash, as feature_script's.
+            manifest = feature_assets.manifest_of(feature)
+            filename = params.get("filename") or ""
+            version = feature_assets.content_version(manifest, filename)
+            if version:
+                params["v"] = version
         try:
-            href = url_for(a["endpoint"], **a["params"])
+            href = url_for(a["endpoint"], **params)
         except Exception:
             continue
         # Cache-bust by the asset file's modification time: the asset route
@@ -121,8 +187,50 @@ def get_assets(kind: str, *, shell: str = "public") -> list:
             href = f"{href}{separator}v={version}"
         if href not in seen:
             seen.add(href)
-            out.append(href)
+            asset = Asset(href)
+            asset.feature = feature
+            asset.integrity = a.get("integrity") or feature_assets.integrity(
+                manifest, filename or ""
+            )
+            if kind == "js":
+                asset.type = (
+                    a.get("type")
+                    or feature_assets.entry_type(manifest, filename or "")
+                    or "classic"
+                )
+            feature_assets.mark_painted(feature)
+            out.append(asset)
     return out
+
+
+def render_assets(kind: str, *, shell: str = "public"):
+    """The tags of get_assets(KIND, shell=SHELL), with what each needs: a
+    stylesheet's ``<link>``; a script's ``<script>``, deferred, or of type
+    module; the integrity of a production bundle; the request's CSP nonce.
+    A shell writes ``{{ render_assets('js', shell='app') }}`` instead of
+    looping over get_assets."""
+    from markupsafe import Markup, escape
+
+    from splent_framework.managers.security_headers_manager import csp_nonce
+
+    nonce = escape(csp_nonce())
+    tags = []
+    for asset in get_assets(kind, shell=shell):
+        checked = f' integrity="{escape(asset.integrity)}"' if asset.integrity else ""
+        if kind == "css":
+            tags.append(
+                f'<link rel="stylesheet" href="{escape(asset)}"{checked} nonce="{nonce}">'
+            )
+        elif asset.type == "module":
+            tags.append(
+                f'<script type="module" src="{escape(asset)}"{checked} '
+                f'nonce="{nonce}"></script>'
+            )
+        else:
+            tags.append(
+                f'<script src="{escape(asset)}" defer{checked} nonce="{nonce}"></script>'
+            )
+    return Markup("\n".join(tags))
 
 
 def _asset_version(endpoint, params):

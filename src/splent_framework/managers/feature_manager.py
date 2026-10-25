@@ -142,6 +142,7 @@ class FeatureManager:
 
         features_raw = self._read_features(product_dir)
         self._apply_layout_menu(product_dir)
+        self._apply_csp_approvals(product_dir)
         if not features_raw:
             logger.info("No features declared.")
             return
@@ -827,6 +828,35 @@ class FeatureManager:
         trace[LAYOUT_MENU_CONFIG] = {
             "value": value,
             "source": "product pyproject ([tool.splent.layout.menu])",
+            "layer": "product",
+            "action": "set",
+        }
+
+    def _apply_csp_approvals(self, product_dir: str) -> None:
+        """Put the product's [tool.splent.csp] in the app config.
+
+        It is what the product approves of what its features ask to add to
+        a page's Content-Security-Policy, which managers/csp.py composes
+        per response from app.config["SPLENT_CSP_APPROVED"]. A product
+        without the table leaves the config untouched. A malformed table,
+        or one that approves a source never added ('unsafe-inline'), stops
+        the boot with the reason.
+        """
+        from splent_framework.managers.csp import APPROVED_CONFIG, parse_approvals
+
+        reader = PyprojectReader.for_product(product_dir)
+        raw = reader.csp
+        if raw is None:
+            return
+        try:
+            value = parse_approvals(raw)
+        except ValueError as e:
+            raise FeatureError(f"[tool.splent.csp] in {reader.path}: {e}") from e
+        self._app.config[APPROVED_CONFIG] = value
+        trace = self._app.extensions.setdefault("splent_config_trace", {})
+        trace[APPROVED_CONFIG] = {
+            "value": value,
+            "source": "product pyproject ([tool.splent.csp])",
             "layer": "product",
             "action": "set",
         }

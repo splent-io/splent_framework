@@ -25,6 +25,7 @@ Usage::
     reader.uvl_config     # dict  ([tool.splent.uvl])
     reader.splent_config  # dict  ([tool.splent])
     reader.layout_menu    # dict | None  ([tool.splent.layout.menu])
+    reader.csp            # dict | None  ([tool.splent.csp])
 """
 
 import logging
@@ -244,6 +245,13 @@ class PyprojectReader:
         parse_layout_menu`` checks and normalizes it.
         """
         return self.layout_config.get("menu")
+
+    @property
+    def csp(self) -> dict | None:
+        """Contents of [tool.splent.csp], or None when it is absent: the
+        sources the product approves for what its features ask to add to
+        the Content-Security-Policy (``splent_framework.managers.csp``)."""
+        return self.splent_config.get("csp")
 
     # ── helpers ───────────────────────────────────────────────────────────
 

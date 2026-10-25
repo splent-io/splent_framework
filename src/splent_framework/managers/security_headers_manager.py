@@ -52,6 +52,11 @@ The policy, applied after every request:
     ``Content-Security-Policy-Report-Only``, which reports what would break
     without breaking it.
 
+    Without a policy written there, a product that approves what its
+    features ask for (``[tool.splent.csp]``, or ``SPLENT_CSP=report-only``)
+    gets one composed per page from the features the page drew, report-only
+    for now. managers/csp.py explains how.
+
     The policy is sent exactly as written. Each request also has a nonce,
     :func:`csp_nonce`, which templates read as ``csp_nonce()`` and put on the
     tags they own (``<script nonce="{{ csp_nonce() }}">``). Nothing adds it to
@@ -82,6 +87,7 @@ import secrets
 
 from flask import current_app, g, has_request_context, request
 
+from splent_framework.managers import csp as csp_policy
 from splent_framework.managers.static_cache_manager import is_asset_endpoint
 
 logger = logging.getLogger(__name__)
@@ -264,6 +270,12 @@ class SecurityHeadersManager:
                 else "Content-Security-Policy"
             )
             headers.setdefault(name, csp)
+        elif SecurityHeadersManager._composes(app, response):
+            from splent_framework.assets.feature_assets import painted_features
+
+            headers[csp_policy.HEADER] = csp_policy.compose(
+                csp_nonce(), painted_features(), app
+            )
 
         if request.is_secure:
             hsts = _hsts_value(app)
@@ -283,6 +295,20 @@ class SecurityHeadersManager:
             response.vary.add("Cookie")
 
         return response
+
+    @staticmethod
+    def _composes(app, response) -> bool:
+        """Whether RESPONSE gets the policy composed from what it drew
+        (managers/csp.py): an HTML page, with no policy of its view's own."""
+        if csp_policy.mode(app) == csp_policy.OFF:
+            return False
+        if response.mimetype != "text/html" or is_asset_request():
+            return False
+        headers = response.headers
+        return not (
+            "Content-Security-Policy" in headers
+            or "Content-Security-Policy-Report-Only" in headers
+        )
 
     @staticmethod
     def _warn_if_proxy_ignored(app) -> None:
