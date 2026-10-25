@@ -73,7 +73,7 @@ class TestDeclaration:
             ({"type": "int", "bind": "later"}, "bind is 'later'"),
             ({"type": "secret", "bind": "runtime"}, "cannot be bound at runtime"),
             ({"type": "int", "uvl": True}, "uvl applies to"),
-            ({"type": "list", "uvl": True}, "uvl applies to"),
+            ({"type": "str", "uvl": True}, "uvl applies to"),
             ({"type": "int", "items": "int"}, "items applies to"),
             ({"type": "int", "required": "yes"}, "required must be true or false"),
             ("int", "must be a table"),
@@ -255,6 +255,14 @@ class TestSnapshot:
         param = one(
             {"type": "list", "choices": ["a", "b"], "uvl": True}, {"KEY": ["a"]}
         )
+        again = parse_schema("splent_feature_demo", {"KEY": param.as_dict()}).params
+        assert again["KEY"] == param
+
+    def test_a_list_without_choices_may_select_its_node(self):
+        """hubfile's HUBFILE_FILE_EXTENSIONS: the line's generic_files node
+        stands for it, selected when the list is not empty."""
+        param = one({"type": "list", "uvl": True}, {"KEY": ["*"]})
+        assert param.uvl is True and param.choices == ()
         again = parse_schema("splent_feature_demo", {"KEY": param.as_dict()}).params
         assert again["KEY"] == param
 

@@ -515,10 +515,13 @@ def _parse_entry(feature: str, key: str, entry, config: dict) -> Param:
         if flag in entry and not isinstance(entry[flag], bool):
             raise SchemaError(f"{flag} must be true or false")
     uvl = entry.get("uvl", False)
-    if uvl and not (kind in ("bool", "enum") or (kind == "list" and choices)):
+    # A list without choices selects one node, the one that stands for it,
+    # whenever it is not empty (hubfile's HUBFILE_FILE_EXTENSIONS, a hub of
+    # files of any kind); one with choices selects a node per choice.
+    if uvl and kind not in ("bool", "enum", "list"):
         raise SchemaError(
-            "uvl applies to a bool, an enum or a list with choices, the values "
-            "a feature model can select"
+            "uvl applies to a bool, an enum or a list, the values a feature "
+            "model can select"
         )
     for text in ("label", "help"):
         if text in entry and not isinstance(entry[text], str):
