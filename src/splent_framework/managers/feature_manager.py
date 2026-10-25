@@ -192,6 +192,13 @@ class FeatureManager:
         # ── Post-load: hook replacements that waited for the load ─────
         self._finish_hook_overrides(registry)
 
+        # ── Post-load: models of features this app does not load ──────
+        # A test or a feature that imports another feature's models maps
+        # them without loading it; they stay out of this app's mappers.
+        from splent_framework.managers.mapper_guard import set_loaded_features
+
+        set_loaded_features(ref.import_name() for _, ref in loaded)
+
         # ── Lifecycle: only now has the product booted ────────────────
         self._mark_active(product_dir, splent_app, loaded)
 
