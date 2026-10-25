@@ -205,8 +205,9 @@ class Config:
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     TEMPLATES_AUTO_RELOAD = True
     UPLOAD_FOLDER = "uploads"
-    # SESSION_TYPE is NOT set here — it must come from a session feature
-    # (splent_feature_session_redis or splent_feature_session_filesystem)
+    # SESSION_TYPE is NOT set here: it comes from the feature that keeps the
+    # sessions, which sets it in its inject_config (SessionManager says so
+    # when no feature does)
 
     # Overridable in the product's config.py. To change one option and keep
     # the others, spread the default:

@@ -14,8 +14,8 @@ nobody reads::
 
 ``report_degraded`` always logs a warning. Whatever else happens to the
 report is the business of the features that registered a reporter with
-:func:`register_degradation_reporter`: splent_feature_observability sends
-it to the error backend and to the alert channels, deduplicated. Without
+:func:`register_degradation_reporter`: an observability feature sends it
+to an error backend and to alert channels, deduplicated. Without
 one, the warning is all there is, so a feature calls it unconditionally and
 never imports the feature that alerts.
 

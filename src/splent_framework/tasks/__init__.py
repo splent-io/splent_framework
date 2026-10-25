@@ -25,7 +25,7 @@ change with it:
     thread, and the runs behind it wait, until the process stops.
 ``rq``
     In an RQ queue on Redis (``TASKS_REDIS_URL``, or the
-    ``REDIS_TASKS_URL`` of splent_feature_redis), drained by ``python -m
+    ``REDIS_TASKS_URL`` a Redis feature sets), drained by ``python -m
     splent_framework.tasks.worker`` in a container of its own. The worker
     stops an attempt at its timeout and survives a restart of the web.
     Needs ``splent_framework[rq]``.

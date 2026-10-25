@@ -10,9 +10,9 @@ class SessionManager:
         if not app.config.get("SESSION_TYPE"):
             raise RuntimeError(
                 "SESSION_TYPE is not set, so there is nowhere to keep sessions. "
-                "Add a session feature to the product, either "
-                "splent_feature_session_filesystem or "
-                "splent_feature_session_redis, or set SESSION_TYPE in its config."
+                "Add a feature that keeps them to the product (one whose "
+                "inject_config sets SESSION_TYPE), or set SESSION_TYPE in the "
+                "product's config."
             )
         self.sess = Session()
         self.sess.init_app(app)

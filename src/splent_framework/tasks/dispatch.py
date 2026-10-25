@@ -70,7 +70,7 @@ class TaskSettings:
         Seconds an attempt may take when its task names none (180).
     ``TASKS_REDIS_URL``
         The Redis of the rq queue. Empty takes ``REDIS_TASKS_URL``, the
-        logical database splent_feature_redis keeps for tasks, and then
+        logical database a Redis feature keeps for tasks, and then
         ``REDIS_URL``. Not the database of the sessions or of a cache: a
         cache may be flushed, and queued work must not go with it.
     ``TASKS_QUEUE``
@@ -135,8 +135,9 @@ def state_of(app) -> _State:
         else:
             if not settings.redis_url:
                 raise RuntimeError(
-                    "TASKS_MODE is rq, but there is no Redis to queue in. Add "
-                    "splent_feature_redis to the product, or set TASKS_REDIS_URL."
+                    "TASKS_MODE is rq, but there is no Redis to queue in. Add a "
+                    "Redis feature to the product (one that sets REDIS_TASKS_URL "
+                    "or REDIS_URL), or set TASKS_REDIS_URL."
                 )
             backend = RQBackend(
                 app, store, settings.redis_url, settings.queue, settings.run_ttl

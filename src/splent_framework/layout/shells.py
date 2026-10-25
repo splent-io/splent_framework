@@ -3,13 +3,13 @@
 # A product renders through two shells. The application shell is the
 # signed-in interface every product has, and its layout is
 # base_template.html. The public shell is the website, and its layout is
-# public_base.html, which splent_feature_theme ships.
+# public_base.html, which a feature of the product ships (its theme).
 #
 # A page that writes the file name of its layout in {% extends %} ties
 # itself to that file. shell("app") names the layout instead of the file,
-# so the template that provides a shell can move (the theme takes the
-# application shell over from the product's copy) or a product can point a
-# shell at its own layout, and no page that extends it changes.
+# so the template that provides a shell can move (a theme feature takes
+# the application shell over from the product's copy) or a product can
+# point a shell at its own layout, and no page that extends it changes.
 #
 # AUTH_LOGIN_LAYOUT came first and does the same for the sign-in pages:
 # a product with a public website puts its front door in it. It keeps
@@ -31,8 +31,9 @@ SHELL_SETTINGS = {
     "public": "SPLENT_SHELL_PUBLIC",
 }
 
-# The sign-in pages: auth's AUTH_LOGIN_LAYOUT, else the application shell,
-# which is where they rendered before AUTH_LOGIN_LAYOUT existed.
+# The sign-in pages: AUTH_LOGIN_LAYOUT, which the feature that signs people
+# in reads, else the application shell, which is where they rendered before
+# AUTH_LOGIN_LAYOUT existed.
 LOGIN = "login"
 LOGIN_SETTING = "AUTH_LOGIN_LAYOUT"
 

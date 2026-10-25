@@ -13,8 +13,8 @@ happens::
         data={"reason": code.value},
     )
 
-Nothing is kept unless the product has a feature that stores the trail
-(splent_feature_audit), which registers itself from its ``init_feature``
+Nothing is kept unless the product has a feature that stores the trail,
+which registers itself from its ``init_feature``
 with :func:`register_audit_recorder`. Without one, ``record_event`` does
 nothing and returns False, so a feature calls it unconditionally and never
 imports the feature that stores it.

@@ -23,8 +23,8 @@ The policy, applied after every request:
 
 ``Permissions-Policy``
     Camera, microphone, geolocation, payment and USB are off, for the
-    pages and for anything they embed. Embedded maps (splent_feature_map
-    frames Google Maps and OpenStreetMap) therefore lose their "my location"
+    pages and for anything they embed. Embedded maps (a feature that frames
+    Google Maps or OpenStreetMap) therefore lose their "my location"
     button; the map itself still works. ``SPLENT_PERMISSIONS_POLICY``
     replaces the whole value, so a product that needs one of them allows it
     there, for example ``geolocation=(self "https://www.google.com")``.

@@ -6,21 +6,22 @@ from flask import Flask
 from splent_framework.managers.session_manager import SessionManager
 
 
-def test_missing_session_type_names_the_session_features():
+def test_missing_session_type_says_what_a_session_feature_does():
+    """By what it does, not by name: the framework names no feature."""
     app = Flask(__name__)
     app.config.pop("SESSION_TYPE", None)
     with pytest.raises(RuntimeError) as excinfo:
         SessionManager(app)
     message = str(excinfo.value)
-    assert "SESSION_TYPE" in message
-    assert "splent_feature_session_filesystem" in message
-    assert "splent_feature_session_redis" in message
+    assert "SESSION_TYPE is not set" in message
+    assert "inject_config sets SESSION_TYPE" in message
+    assert "splent_feature_" not in message
 
 
 def test_a_blank_session_type_is_refused_the_same_way():
     app = Flask(__name__)
     app.config["SESSION_TYPE"] = ""
-    with pytest.raises(RuntimeError, match="splent_feature_session_redis"):
+    with pytest.raises(RuntimeError, match="a feature that keeps them"):
         SessionManager(app)
 
 
