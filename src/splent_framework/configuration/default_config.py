@@ -195,6 +195,13 @@ def _locales(raw, default: str) -> list[str]:
 class Config:
     # WARNING: override SECRET_KEY via env var in all non-development environments
     SECRET_KEY = os.getenv("SECRET_KEY", DEV_SECRET_KEY)
+    # Whether each purpose signs with a key of its own derived from
+    # SECRET_KEY (sessions, CSRF, one-time tokens, signed URLs), instead of
+    # SECRET_KEY signing everything (splent_framework.keys, PL-9). Off keeps
+    # what a product always did; turning it on ends every session and every
+    # link signed before, as a rotation of the key does. The environment's
+    # SPLENT_DERIVED_KEYS wins over the product's config.py.
+    SPLENT_DERIVED_KEYS = False
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     TEMPLATES_AUTO_RELOAD = True
     UPLOAD_FOLDER = "uploads"
@@ -304,6 +311,10 @@ class Config:
             if value:
                 setattr(self, key, value)
 
+        derived_keys = env_flag("SPLENT_DERIVED_KEYS")
+        if derived_keys is not None:
+            self.SPLENT_DERIVED_KEYS = derived_keys
+
         self.environment_values.update(
             (key, getattr(self, key))
             for key in (
@@ -315,6 +326,8 @@ class Config:
             )
             if (os.getenv(key) or "").strip()
         )
+        if derived_keys is not None:
+            self.environment_values["SPLENT_DERIVED_KEYS"] = derived_keys
 
     def _from_environment(self, settings: dict) -> None:
         for key, value in settings.items():

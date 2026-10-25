@@ -147,6 +147,27 @@ Inside an uncommitted write (a receiver of auth's `user-deleting`), pass
 `session=` so the event is kept or rolled back with it. An action is
 `area.verb` in small letters, refused otherwise even without a recorder.
 
+## Keys per purpose
+
+With `SPLENT_DERIVED_KEYS` on (`true` in the product's
+`[tool.splent.config]` or the deployment's `.env`), each purpose signs with
+a key of its own derived from `SECRET_KEY` with HKDF-SHA256, and
+`SECRET_KEY` itself signs nothing: `SECRET_KEY` in the app's config becomes
+the sessions' key (Flask's session cookie, Flask-Session's signer,
+Flask-Login's remember-me), `WTF_CSRF_SECRET_KEY` the CSRF key, and a
+feature asks for the key of its one-time tokens or signed URLs.
+
+```python
+from splent_framework.keys import TOKENS, purpose_key, serializer
+
+token = serializer(TOKENS, "signup-link").dumps({"email": address})
+```
+
+Off, the default, nothing changes and `purpose_key` answers `SECRET_KEY`
+for every purpose, so a feature adopts the API before a product turns the
+switch on. Turning it on ends every session and every link signed before,
+as a rotation of the key does.
+
 ## Background tasks
 
 `splent_framework.tasks` runs work outside the request: a feature marks a

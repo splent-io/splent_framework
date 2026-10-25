@@ -40,6 +40,7 @@ from splent_framework.managers.task_manager import TaskManager
 from splent_framework.managers.config_manager import resolve_config_name
 from splent_framework.configuration.default_config import operator_settings
 from splent_framework.configuration.layers import ENVIRONMENT, carry_drift
+from splent_framework.keys import init_app as init_keys
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +118,10 @@ _PIPELINE = [
         "operator_settings",
         lambda app, **kw: apply_operator_settings(app, kw.get("config_name")),
     ),
+    # Once every layer has said what SECRET_KEY and SPLENT_DERIVED_KEYS
+    # are: with the switch on, each purpose gets a key of its own derived
+    # from SECRET_KEY, and SECRET_KEY becomes the sessions' (keys/__init__.py).
+    ("keys", lambda app, **kw: init_keys(app)),
     # Once every layer has had its say: a SameSite=None cookie that may go
     # out without Secure is refused by browsers, and says so at start.
     (

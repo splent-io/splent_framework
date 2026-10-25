@@ -29,6 +29,7 @@ DOCUMENTED_SEQUENCE = [
     "sessions",
     "session_cookies",
     "operator_settings",
+    "keys",
     "cookie_policy",
     "tasks",
     "csrf",
