@@ -49,6 +49,7 @@ from splent_framework.nav.menu_registry import (
     menu_sections,
     parse_layout_menu,
     register_menu_item,
+    register_menu_match,
     register_menu_section,
     register_user_menu_item,
     unknown_menu_keys,
@@ -647,6 +648,69 @@ class TestUrlsAndCurrentEntry:
         )
         with serving(app, "/explore", account="user"):
             assert menu()[0]["active"] is True
+
+    def test_another_feature_makes_an_entry_current_on_its_screens(self, app):
+        """events adds its screens under explore's entry, which lit up for
+        explore's own screens only."""
+        register_menu_item("explore", "Explore", endpoint="explore.index")
+        register_menu_match("explore", "events.")
+        with serving(app, "/events/admin", account="user"):
+            assert menu()[0]["active"] is True
+        with serving(app, "/explore", account="user"):
+            assert menu()[0]["active"] is True
+
+    def test_it_works_before_the_entry_is_registered(self, app):
+        # The feature that adds the screens may load first.
+        register_menu_match("explore", ("events.",))
+        register_menu_item("explore", "Explore", endpoint="explore.index")
+        with serving(app, "/events/admin/new", account="user"):
+            assert menu()[0]["active"] is True
+
+    def test_it_survives_the_entry_being_registered_again(self, app):
+        register_menu_item("explore", "Explore", endpoint="explore.index")
+        register_menu_match("explore", "events.")
+        # A refiner of explore replaces the entry.
+        register_menu_item("explore", "Discover", endpoint="explore.index")
+        with serving(app, "/events/admin", account="user"):
+            assert menu()[0]["active"] is True
+
+    def test_the_longest_prefix_still_wins(self, app):
+        register_menu_item("explore", "Explore", endpoint="explore.index")
+        register_menu_match("explore", "events.")
+        register_menu_item("new", "New event", endpoint="events.admin_new")
+        with serving(app, "/events/admin/new", account="user"):
+            assert [(i["key"], i["active"]) for i in menu()] == [
+                ("explore", False),
+                ("new", True),
+            ]
+
+    def test_it_applies_to_the_user_menu_too(self, app):
+        register_user_menu_item("profile", "Profile", endpoint="profile.edit")
+        register_menu_match("profile", "events.")
+        with serving(app, "/events/admin", account="user"):
+            assert user_menu()[0]["active"] is True
+
+    def test_a_key_no_entry_has_changes_nothing(self, app):
+        register_menu_item("explore", "Explore", endpoint="explore.index")
+        register_menu_match("nobody", "events.")
+        with serving(app, "/events/admin", account="user"):
+            assert menu()[0]["active"] is False
+
+    def test_it_is_checked(self, caplog):
+        with pytest.raises(ValueError):
+            register_menu_match("", "events.")
+        with pytest.raises(ValueError):
+            register_menu_match("explore", ())
+        with caplog.at_level(logging.WARNING, logger=menu_registry.__name__):
+            register_menu_match("explore", "events")
+        assert "'events.'" in caplog.records[0].getMessage()
+
+    def test_clear_menus_drops_it(self, app):
+        register_menu_match("explore", "events.")
+        clear_menus()
+        register_menu_item("explore", "Explore", endpoint="explore.index")
+        with serving(app, "/events/admin", account="user"):
+            assert menu()[0]["active"] is False
 
     def test_an_href_entry_without_match_is_never_current(self, app):
         register_menu_item("home", "Home", href="/")

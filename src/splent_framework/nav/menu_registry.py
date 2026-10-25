@@ -33,6 +33,9 @@
 # body: a module is imported once per process, so an entry registered at
 # import time is gone after the next app is built. Re-registering a key
 # replaces the earlier entry, which is how a refiner changes its base's.
+# A feature that adds screens under another feature's entry makes that entry
+# current on them with register_menu_match(), which keeps working whichever
+# feature loads first and however often the entry is registered again.
 # Not thread-safe for writes; never register from a request handler.
 #
 # The registries are process-wide, not per app. Every app the process
@@ -111,6 +114,10 @@ class MenuItem:
 _sections: dict = {}
 _items: dict = {}
 _user_items: dict = {}
+# Prefixes other features add to an entry's match, by the entry's key, in
+# both menus. Kept apart from the entries so they survive the entry being
+# registered again, or after them.
+_extra_matches: dict = {}
 
 
 def _default_sections() -> dict:
@@ -202,6 +209,7 @@ def register_menu_item(
             and a dot: ``"admin."`` marks the entry current on every screen
             of the admin blueprint, while ``"admin"`` would also match
             ``admin_tools.index``, so a prefix without a dot logs a warning.
+            Another feature adds prefixes with :func:`register_menu_match`.
         external: True for an entry that opens in a new tab, such as API
             docs or a tool outside the application. The shell draws its
             link with ``target="_blank"`` and ``rel="noopener"``; the URL
@@ -238,6 +246,41 @@ def register_user_menu_item(
     _user_items[key] = _item(
         key, label, endpoint, href, icon, section, order, roles, badge, match, external
     )
+
+
+def register_menu_match(key: str, match) -> None:
+    """Make the entry ``key`` current on more screens: another feature's.
+
+    For a feature that adds screens under an entry it does not own, such as
+    the pages of a dataset's files under the datasets entry: its
+    init_feature names the entry's key and the endpoint prefix, or
+    prefixes, of its screens, as ``match`` of register_menu_item takes them
+    (``"hubfile."`` for a whole blueprint). The entry keeps its own match,
+    and the longest prefix of the whole menu still decides which entry is
+    current. It applies to the entry of that key in the sidebar and in the
+    user menu, whether that entry registers before or after this call, and
+    it stays when the entry is registered again (a refiner's). A key no
+    entry has changes nothing.
+
+    Raises:
+        ValueError: on an empty key, or a match with no prefix.
+    """
+    if not isinstance(key, str) or not key.strip():
+        raise ValueError("register_menu_match needs the key of an entry")
+    prefixes = (match,) if isinstance(match, str) else tuple(match or ())
+    prefixes = tuple(prefix for prefix in prefixes if prefix)
+    if not prefixes:
+        raise ValueError(f"register_menu_match({key!r}): give a prefix to match")
+    for prefix in prefixes:
+        if "." not in prefix:
+            _warn_dotless_match(key, prefix)
+    known = _extra_matches.setdefault(key, [])
+    known.extend(prefix for prefix in prefixes if prefix not in known)
+
+
+def _matches(item: MenuItem) -> tuple:
+    """The entry's own prefixes and those other features added."""
+    return item.match + tuple(_extra_matches.get(item.key, ()))
 
 
 def _item(
@@ -306,6 +349,7 @@ def clear_menus() -> None:
     """
     _items.clear()
     _user_items.clear()
+    _extra_matches.clear()
     _sections.clear()
     _sections.update(_default_sections())
     _warned_sections.clear()
@@ -596,7 +640,7 @@ def _current_key(items: list) -> str | None:
         return None
     best, best_length = None, 0
     for item in items:
-        for prefix in item.match:
+        for prefix in _matches(item):
             if endpoint.startswith(prefix) and len(prefix) > best_length:
                 best, best_length = item.key, len(prefix)
     return best
