@@ -175,7 +175,13 @@ def icon(
     if registry is not None and registry.sets:
         icon_set, body = _resolve(registry, name, set)
 
-    classes = "splent-icon" + (f" {escape(class_)}" if class_ else "")
+    # splent-icon on every icon, the caller's classes, and the icon's name,
+    # as Lucide's own lucide-<name>, for a stylesheet or a test to find it.
+    classes = (
+        "splent-icon"
+        + (f" {escape(class_)}" if class_ else "")
+        + f" splent-icon-{escape(name)}"
+    )
     if label:
         a11y = f' role="img" aria-label="{escape(label)}"'
     else:

@@ -57,7 +57,7 @@ def test_an_icon_of_the_default_set(app):
         svg = str(icon("download"))
     assert svg.startswith("<svg ")
     assert DOWNLOAD in svg
-    assert 'class="splent-icon"' in svg
+    assert 'class="splent-icon splent-icon-download"' in svg
     assert 'width="16" height="16"' in svg
     assert 'stroke="currentColor"' in svg and 'fill="none"' in svg
     assert 'aria-hidden="true" focusable="false"' in svg
@@ -67,7 +67,7 @@ def test_size_classes_and_label(app):
     with app.app_context():
         svg = str(icon("x", size=20, class_="me-1", label="Close"))
     assert 'width="20" height="20"' in svg
-    assert 'class="splent-icon me-1"' in svg
+    assert 'class="splent-icon me-1 splent-icon-x"' in svg
     assert 'role="img" aria-label="Close"' in svg
     assert "aria-hidden" not in svg
 
@@ -101,7 +101,7 @@ def test_without_a_set_the_placeholder_a_script_replaces():
     app = Flask(__name__)
     with app.app_context():
         assert str(icon("download")) == (
-            '<i class="splent-icon" data-feather="download" '
+            '<i class="splent-icon splent-icon-download" data-feather="download" '
             'aria-hidden="true" focusable="false"></i>'
         )
 
