@@ -4,7 +4,9 @@
 # small script the framework serves itself and adds to the layout.scripts
 # slot, which every shell renders.
 #
-# data-confirm asks before a form is sent or a link followed:
+# data-copy="text" or data-copy-target="id" on a button copies to the
+# clipboard and says so. data-confirm asks before a form is sent or a link
+# followed:
 #
 #     <form method="post" data-confirm="{{ _('Delete this key?') }}">
 #     <button data-confirm="..." data-confirm-button="{{ _('Delete') }}"
@@ -31,7 +33,9 @@ _SCRIPT = (
     ' nonce="{{ csp_nonce() }}" defer'
     ' data-confirm-default="{{ _("Confirm") }}"'
     ' data-cancel="{{ _("Cancel") }}"'
-    ' data-title="{{ _("Are you sure?") }}"></script>'
+    ' data-title="{{ _("Are you sure?") }}"'
+    ' data-copied="{{ _("Copied") }}"'
+    ' data-copy-failed="{{ _("Could not copy") }}"></script>'
 )
 
 

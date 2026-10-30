@@ -55,6 +55,7 @@ def test_the_slot_carries_it_with_the_nonce(app):
     assert '<script src="/splent/ui/splent-ui.js' in tag
     assert f'nonce="{nonce}"' in tag
     assert 'data-cancel="Cancel"' in tag
+    assert 'data-copied="Copied"' in tag
 
 
 def test_it_is_in_the_slot_once_however_many_apps(app):
@@ -76,3 +77,11 @@ def test_the_script_asks_on_forms_links_and_buttons():
     assert "a[data-confirm], button[data-confirm]" in text
     assert "window.bootstrap?.Modal" in text and "showModal()" in text
     assert "innerHTML" not in text
+
+
+def test_the_script_copies_with_the_clipboard_api():
+    text = SCRIPT.read_text()
+    assert "[data-copy], [data-copy-target]" in text
+    assert "navigator.clipboard.writeText" in text
+    assert "aria-live" in text
+    assert "execCommand" not in text

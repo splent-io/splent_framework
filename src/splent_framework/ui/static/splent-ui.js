@@ -6,6 +6,11 @@
 // button that goes ahead, data-confirm-title the question's title, and
 // data-confirm-tone="danger" paints that button red. The question opens in
 // Bootstrap's modal when the page has Bootstrap, else in a <dialog>.
+//
+// data-copy="text", or data-copy-target="id" (an element's value or text),
+// on a button copies to the clipboard. The button says so for two seconds
+// (data-copied-label, else "Copied"), in its tooltip when it has one, and a
+// polite live region tells a screen reader.
 (function () {
     'use strict';
 
@@ -14,6 +19,8 @@
         confirm: script?.dataset.confirmDefault || 'Confirm',
         cancel: script?.dataset.cancel || 'Cancel',
         title: script?.dataset.title || 'Are you sure?',
+        copied: script?.dataset.copied || 'Copied',
+        copyFailed: script?.dataset.copyFailed || 'Could not copy',
     };
     const asked = new WeakSet();
 
@@ -134,4 +141,58 @@
             source.click();
         }
     }, true);
+
+    // ── Copy to the clipboard ───────────────────────────────────────────
+
+    let live = null;
+    function announce(text) {
+        if (!live) {
+            live = element('div', 'visually-hidden');
+            live.setAttribute('aria-live', 'polite');
+            document.body.append(live);
+        }
+        live.textContent = '';
+        setTimeout(() => { live.textContent = text; }, 50);
+    }
+
+    function textToCopy(button) {
+        if (button.dataset.copy !== undefined) return button.dataset.copy;
+        const target = document.getElementById(button.dataset.copyTarget);
+        if (!target) return null;
+        return 'value' in target && target.tagName !== 'BUTTON' ? target.value : target.textContent.trim();
+    }
+
+    function say(button, text) {
+        const tooltip = window.bootstrap?.Tooltip?.getInstance(button);
+        if (tooltip) {
+            const original = button.getAttribute('data-bs-original-title') || button.title;
+            tooltip.setContent({ '.tooltip-inner': text });
+            setTimeout(() => tooltip.setContent({ '.tooltip-inner': original }), 2000);
+        } else {
+            // The words of the button, or its [data-copy-label] part when it
+            // also holds an icon; an icon alone keeps still.
+            const label = button.querySelector('[data-copy-label]')
+                || (button.children.length === 0 ? button : null);
+            if (label) {
+                const original = label.textContent;
+                label.textContent = text;
+                setTimeout(() => { label.textContent = original; }, 2000);
+            }
+        }
+        announce(text);
+    }
+
+    document.addEventListener('click', async (event) => {
+        const button = event.target.closest('[data-copy], [data-copy-target]');
+        if (!button) return;
+        event.preventDefault();
+        const text = textToCopy(button);
+        if (text === null) return;
+        try {
+            await navigator.clipboard.writeText(text);
+            say(button, button.dataset.copiedLabel || TEXT.copied);
+        } catch (error) {
+            say(button, TEXT.copyFailed);
+        }
+    });
 }());
