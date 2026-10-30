@@ -23,9 +23,11 @@
 # carries meaning, the markup around it says it in words, or label= does.
 #
 # Without a registered set, icon() writes <i data-feather="name">, which a
-# shell that still draws icons in the browser replaces. A name the set does
-# not have draws nothing visible, is logged once, and is listed by
-# missing_icons() for the tests and the product checks to find.
+# shell that still draws icons in the browser replaces. With no set named, a
+# name the default set lacks is looked for in the others, in the order they
+# were registered: Feather had "github", which Lucide leaves to the brand
+# logos. A name no set has draws nothing visible, is logged once, and is
+# listed by missing_icons() for the tests and the product checks to find.
 
 import json
 import logging
@@ -113,14 +115,32 @@ def missing_icons(app=None) -> set:
     return set(_registry(app or current_app).missing)
 
 
+def _resolve(registry, name: str, set_name: str | None):
+    """(set, markup) of ``name``: in ``set_name`` when one is asked for, else
+    in the default set and then in the others, in the order they were
+    registered, so a name Feather had and Lucide left to the brand logos
+    ("github") is still drawn. (None, None) when no set has it."""
+    if set_name:
+        icon_set = registry.sets.get(set_name)
+        body = icon_set.icons().get(name) if icon_set else None
+        return (icon_set, body) if body is not None else (icon_set, None)
+    order = [registry.default] + [n for n in registry.sets if n != registry.default]
+    for candidate in order:
+        icon_set = registry.sets.get(candidate)
+        body = icon_set.icons().get(name) if icon_set else None
+        if body is not None:
+            return icon_set, body
+    return registry.sets.get(registry.default), None
+
+
 def has_icon(name: str, set: str | None = None) -> bool:
-    """Whether a registered set has the icon ``name`` ("set:name" too)."""
+    """Whether a registered set has the icon ``name`` ("set:name" too); with
+    no set named, any set icon() would draw it from."""
     name = str(name or "").strip()
     if ":" in name and set is None:
         set, name = name.split(":", 1)
-    registry = _registry(current_app)
-    icon_set = registry.sets.get(set or registry.default or "")
-    return icon_set is not None and name in icon_set.icons()
+    _icon_set, body = _resolve(_registry(current_app), name, set)
+    return body is not None
 
 
 def _size(size) -> str:
@@ -151,8 +171,9 @@ def icon(
 
     app = current_app._get_current_object() if has_app_context() else None
     registry = _registry(app) if app is not None else None
-    set_name = set or (registry.default if registry else None)
-    icon_set = registry.sets.get(set_name) if registry and set_name else None
+    icon_set = body = None
+    if registry is not None and registry.sets:
+        icon_set, body = _resolve(registry, name, set)
 
     classes = "splent-icon" + (f" {escape(class_)}" if class_ else "")
     if label:
@@ -164,11 +185,10 @@ def icon(
         # No set to draw from: a placeholder a shell's script replaces.
         return Markup(f'<i class="{classes}" data-feather="{escape(name)}"{a11y}></i>')
 
-    body = icon_set.icons().get(name)
     if body is None:
-        if (set_name, name) not in registry.missing:
-            registry.missing.add((set_name, name))
-            logger.warning("icon(): the set %r has no icon %r", set_name, name)
+        if (icon_set.name, name) not in registry.missing:
+            registry.missing.add((icon_set.name, name))
+            logger.warning("icon(): the set %r has no icon %r", icon_set.name, name)
         body = ""
 
     size = _size(size)

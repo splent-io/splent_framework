@@ -141,5 +141,23 @@ def test_has_icon(app):
         assert has_icon("download")
         assert has_icon("brands:github")
         assert has_icon("github", set="brands")
-        assert not has_icon("github")
+        assert has_icon("github")
+        assert not has_icon("github", set="lucide")
         assert not has_icon("nope:download")
+        assert not has_icon("no-such-icon")
+
+
+def test_a_name_the_default_set_lacks_comes_from_another(app):
+    # Feather's "github" is a brand logo now: drawn from brands, as it is.
+    with app.app_context():
+        svg = str(icon("github"))
+    assert GITHUB in svg
+    assert 'fill="currentColor"' in svg
+    assert missing_icons(app) == set()
+
+
+def test_a_set_named_is_the_only_one_looked_in(app):
+    with app.app_context():
+        svg = str(icon("github", set="lucide"))
+    assert GITHUB not in svg
+    assert ("lucide", "github") in missing_icons(app)
