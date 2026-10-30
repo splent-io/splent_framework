@@ -18,6 +18,7 @@ from flask import Flask, render_template_string
 
 from splent_framework.icons import (
     BRAND_ATTRS,
+    has_icon,
     icon,
     icon_sets,
     missing_icons,
@@ -133,3 +134,12 @@ def test_the_jinja_global(app):
     with app.app_context():
         html = render_template_string('{{ icon("download", size=14) }}')
     assert DOWNLOAD in html and 'width="14"' in html
+
+
+def test_has_icon(app):
+    with app.app_context():
+        assert has_icon("download")
+        assert has_icon("brands:github")
+        assert has_icon("github", set="brands")
+        assert not has_icon("github")
+        assert not has_icon("nope:download")

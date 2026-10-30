@@ -113,6 +113,16 @@ def missing_icons(app=None) -> set:
     return set(_registry(app or current_app).missing)
 
 
+def has_icon(name: str, set: str | None = None) -> bool:
+    """Whether a registered set has the icon ``name`` ("set:name" too)."""
+    name = str(name or "").strip()
+    if ":" in name and set is None:
+        set, name = name.split(":", 1)
+    registry = _registry(current_app)
+    icon_set = registry.sets.get(set or registry.default or "")
+    return icon_set is not None and name in icon_set.icons()
+
+
 def _size(size) -> str:
     if size is None:
         return str(DEFAULT_SIZE)
