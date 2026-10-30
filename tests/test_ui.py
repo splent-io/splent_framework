@@ -1,0 +1,78 @@
+"""The script the framework serves to every shell (splent_framework.ui).
+
+Covers:
+- its blueprint serves splent-ui.js
+- the layout.scripts slot carries it, first, with the request's nonce and
+  the words of its dialog
+- registering it again, for another app, adds it to the slot once
+- the script asks with data-confirm, on forms, links and buttons
+"""
+
+from pathlib import Path
+
+import pytest
+from flask import Flask, render_template_string
+
+from splent_framework.hooks.template_hooks import get_template_hooks
+from splent_framework.managers.jinja_manager import JinjaManager
+from splent_framework.managers.security_headers_manager import SecurityHeadersManager
+from splent_framework.ui import init_app, ui_script
+
+SCRIPT = (
+    Path(__file__).resolve().parents[1]
+    / "src"
+    / "splent_framework"
+    / "ui"
+    / "static"
+    / "splent-ui.js"
+)
+
+
+@pytest.fixture
+def app():
+    app = Flask(__name__)
+    app.config["TESTING"] = True
+    JinjaManager(app)
+    SecurityHeadersManager.init_app(app)
+    app.jinja_env.globals.setdefault("_", lambda text, **kw: text)
+    init_app(app)
+    return app
+
+
+def test_the_script_is_served(app):
+    response = app.test_client().get("/splent/ui/splent-ui.js")
+    assert response.status_code == 200
+    assert "data-confirm" in response.get_data(as_text=True)
+
+
+def test_the_slot_carries_it_with_the_nonce(app):
+    with app.test_request_context("/"):
+        html = render_template_string(
+            '{% for hook in get_template_hooks("layout.scripts") %}{{ hook() }}{% endfor %}'
+            "|{{ csp_nonce() }}"
+        )
+    tag, nonce = html.rsplit("|", 1)
+    assert '<script src="/splent/ui/splent-ui.js' in tag
+    assert f'nonce="{nonce}"' in tag
+    assert 'data-cancel="Cancel"' in tag
+
+
+def test_it_is_in_the_slot_once_however_many_apps(app):
+    other = Flask("other")
+    JinjaManager(other)
+    init_app(other)
+    assert get_template_hooks("layout.scripts").count(ui_script) == 1
+
+
+def test_an_app_without_the_blueprint_gets_nothing():
+    bare = Flask("bare")
+    with bare.test_request_context("/"):
+        assert str(ui_script()) == ""
+
+
+def test_the_script_asks_on_forms_links_and_buttons():
+    text = SCRIPT.read_text()
+    assert "document.addEventListener('submit'" in text
+    assert "a[data-confirm], button[data-confirm]" in text
+    assert "window.bootstrap?.Modal" in text and "showModal()" in text
+    assert "innerHTML" not in text

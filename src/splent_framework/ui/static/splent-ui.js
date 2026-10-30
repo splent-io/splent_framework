@@ -1,0 +1,137 @@
+// splent-ui.js: what every page of a SPLENT product can count on, served by
+// the framework (splent_framework/ui) to every shell.
+//
+// data-confirm="Question" on a form asks before it is sent, and on a link or
+// a button before it is followed or pressed. data-confirm-button names the
+// button that goes ahead, data-confirm-title the question's title, and
+// data-confirm-tone="danger" paints that button red. The question opens in
+// Bootstrap's modal when the page has Bootstrap, else in a <dialog>.
+(function () {
+    'use strict';
+
+    const script = document.currentScript;
+    const TEXT = {
+        confirm: script?.dataset.confirmDefault || 'Confirm',
+        cancel: script?.dataset.cancel || 'Cancel',
+        title: script?.dataset.title || 'Are you sure?',
+    };
+    const asked = new WeakSet();
+
+    function element(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined) node.textContent = text;
+        return node;
+    }
+
+    function options(source) {
+        return {
+            question: source.dataset.confirm,
+            title: source.dataset.confirmTitle || TEXT.title,
+            button: source.dataset.confirmButton || TEXT.confirm,
+            tone: source.dataset.confirmTone === 'danger' ? 'danger' : 'primary',
+        };
+    }
+
+    // Bootstrap's modal, built once and filled for each question.
+    let modal = null;
+    function bootstrapModal() {
+        if (modal) return modal;
+        const root = element('div', 'modal fade');
+        root.tabIndex = -1;
+        root.setAttribute('aria-hidden', 'true');
+        root.setAttribute('aria-labelledby', 'splent-confirm-title');
+        const dialog = element('div', 'modal-dialog modal-dialog-centered');
+        const content = element('div', 'modal-content');
+        const header = element('div', 'modal-header');
+        const title = element('h2', 'modal-title fs-5');
+        title.id = 'splent-confirm-title';
+        const close = element('button', 'btn-close');
+        close.type = 'button';
+        close.dataset.bsDismiss = 'modal';
+        close.setAttribute('aria-label', TEXT.cancel);
+        header.append(title, close);
+        const body = element('div', 'modal-body');
+        const footer = element('div', 'modal-footer');
+        const cancel = element('button', 'btn btn-light', TEXT.cancel);
+        cancel.type = 'button';
+        cancel.dataset.bsDismiss = 'modal';
+        const accept = element('button', 'btn');
+        accept.type = 'button';
+        footer.append(cancel, accept);
+        content.append(header, body, footer);
+        dialog.append(content);
+        root.append(dialog);
+        document.body.append(root);
+        modal = { root, title, body, accept, instance: window.bootstrap.Modal.getOrCreateInstance(root) };
+        return modal;
+    }
+
+    function ask(source) {
+        const { question, title, button, tone } = options(source);
+        return new Promise((resolve) => {
+            if (window.bootstrap?.Modal) {
+                const m = bootstrapModal();
+                m.title.textContent = title;
+                m.body.textContent = question;
+                m.accept.textContent = button;
+                m.accept.className = `btn btn-${tone}`;
+                let answer = false;
+                m.accept.onclick = () => { answer = true; m.instance.hide(); };
+                m.root.addEventListener('hidden.bs.modal', () => resolve(answer), { once: true });
+                m.root.addEventListener('shown.bs.modal', () => m.accept.focus(), { once: true });
+                m.instance.show();
+                return;
+            }
+            const dialog = element('dialog', 'splent-confirm');
+            const form = element('form');
+            form.method = 'dialog';
+            form.append(element('h2', '', title), element('p', '', question));
+            const cancel = element('button', '', TEXT.cancel);
+            cancel.value = 'cancel';
+            const accept = element('button', '', button);
+            accept.value = 'accept';
+            form.append(cancel, accept);
+            dialog.append(form);
+            document.body.append(dialog);
+            dialog.addEventListener('close', () => {
+                resolve(dialog.returnValue === 'accept');
+                dialog.remove();
+            }, { once: true });
+            dialog.showModal();
+            accept.focus();
+        });
+    }
+
+    // A form: asked on submit, by the form's data-confirm or its submitter's.
+    document.addEventListener('submit', async (event) => {
+        const form = event.target;
+        const submitter = event.submitter;
+        const source = submitter?.dataset.confirm ? submitter : form.dataset?.confirm ? form : null;
+        if (!source || asked.has(form)) {
+            asked.delete(form);
+            return;
+        }
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (await ask(source)) {
+            asked.add(form);
+            form.requestSubmit(submitter && submitter.form === form ? submitter : undefined);
+        }
+    }, true);
+
+    // A link, or a button outside a form: asked on click.
+    document.addEventListener('click', async (event) => {
+        const source = event.target.closest('a[data-confirm], button[data-confirm]:not([type="submit"])');
+        if (!source || source.form || asked.has(source)) {
+            if (source) asked.delete(source);
+            return;
+        }
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (await ask(source)) {
+            asked.add(source);
+            source.click();
+        }
+    }, true);
+}());

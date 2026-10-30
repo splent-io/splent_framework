@@ -50,7 +50,7 @@ package-dir = { "" = "src" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-splent_framework = ["translations/*.pot", "translations/*/LC_MESSAGES/*.po", "translations/*/LC_MESSAGES/*.mo"]
+splent_framework = ["translations/*.pot", "translations/*/LC_MESSAGES/*.po", "translations/*/LC_MESSAGES/*.mo", "ui/static/*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

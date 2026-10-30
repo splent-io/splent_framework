@@ -26,6 +26,7 @@ DOCUMENTED_SEQUENCE = [
     "jinja_context",
     "csrf_prepare",
     "features",
+    "ui",
     "sessions",
     "session_cookies",
     "operator_settings",
