@@ -8,6 +8,7 @@ from splent_framework.hooks.template_hooks import (
     render_template_hooks,
 )
 from splent_framework.i18n import localized
+from splent_framework.icons import icon
 from splent_framework.layout.shells import shell
 from splent_framework.managers.security_headers_manager import csp_nonce
 from splent_framework.params.runtime import param
@@ -88,6 +89,9 @@ class JinjaManager:
         # The request's Content-Security-Policy nonce, for the tags a
         # template owns: <script nonce="{{ csp_nonce() }}">.
         self.app.jinja_env.globals["csp_nonce"] = csp_nonce
+        # An icon of the set a shell registered, drawn as inline SVG:
+        # {{ icon("download") }}. See icons/__init__.py.
+        self.app.jinja_env.globals["icon"] = icon
 
     def _register_filters(self):
         # HTML a feature stored, cut down to the rich text allowlist:
