@@ -34,3 +34,25 @@ class TestSlugify:
 
     def test_non_ascii_only_returns_empty(self):
         assert slugify("¿¡·—") == ""
+
+
+# ── summary ────────────────────────────────────────────────────────────
+
+
+def test_a_summary_is_plain_text():
+    from splent_framework.utils.text import summary
+
+    assert summary("<p>Hola <strong>mundo</strong> &amp; más</p>") == "Hola mundo & más"
+    assert summary("## Title\n\nSome **bold** and [a link](https://x.org).") == (
+        "Title Some bold and a link."
+    )
+    assert summary(None) == ""
+
+
+def test_a_long_text_is_cut_at_a_word():
+    from splent_framework.utils.text import summary
+
+    text = "palabra " * 40
+    cut = summary(text, length=30)
+    assert cut.endswith("…") and len(cut) <= 30
+    assert "palab…" not in cut

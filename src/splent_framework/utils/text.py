@@ -1,3 +1,4 @@
+import html
 import re
 import unicodedata
 
@@ -18,3 +19,24 @@ def slugify(value: str | None) -> str:
     normalized = unicodedata.normalize("NFKD", value or "")
     ascii_text = normalized.encode("ascii", "ignore").decode("ascii")
     return re.sub(r"[^a-z0-9]+", "-", ascii_text.lower()).strip("-")
+
+
+_TAGS = re.compile(r"<[^>]*>")
+_MARKS = re.compile(r"(^|\s)[#>*_`~\-]+|\[([^\]]*)\]\([^)]*\)|[*_`~]+")
+
+
+def summary(value: str | None, length: int = 160) -> str:
+    """The first words of ``value`` as plain text, for a page's description
+    (meta description, og:description) or a card: tags and the marks of
+    Markdown dropped, entities read, spaces collapsed, cut at a word within
+    ``length`` characters with an ellipsis. "" for nothing.
+
+    {{ post.content | summary }}
+    """
+    text = _TAGS.sub(" ", value or "")
+    text = _MARKS.sub(lambda m: f"{m.group(1) or ''}{m.group(2) or ''}", text)
+    text = " ".join(html.unescape(text).split())
+    if len(text) <= length:
+        return text
+    cut = text[: length - 1].rsplit(" ", 1)[0].rstrip(" ,;:.-")
+    return f"{cut}…"
