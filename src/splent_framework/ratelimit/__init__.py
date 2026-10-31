@@ -505,9 +505,9 @@ def ratelimit_headers(
 
 
 def too_many_requests(retry_after: int, detail: str = ""):
-    """The 429 of a caller past its budget, with Retry-After. Raised, so
-    under an API it is problem+json (splent_framework.api) and elsewhere
-    the app's page for it."""
+    """The 429 of a caller past its budget, with Retry-After, for the caller
+    to raise: under an API it answers problem+json (splent_framework.api),
+    elsewhere the app's page for it."""
     error = TooManyRequests(description=detail or None, retry_after=int(retry_after))
     return error
 

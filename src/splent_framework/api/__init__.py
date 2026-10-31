@@ -11,7 +11,8 @@ decided here once, after the practices the IETF wrote down:
   That holds for an address nobody serves (404), a method it does not
   take (405, with ``Allow``), a failure nobody caught (500, never the
   exception's text) and any ``abort``: the app's HTML error pages are for
-  people. A view raises ``Problem`` for its own.
+  people. A view raises ``Problem`` for its own, which answers problem+json
+  wherever it is raised.
 - **Pages** (``paginate``): keyset pagination over a query, ordered by
   columns that end in a unique one, so a page never skips nor repeats rows
   that came in meanwhile and the thousandth page costs what the first does.

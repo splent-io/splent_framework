@@ -29,7 +29,7 @@ empty folder.
 Before this, a product had two shared drawers, ``static/uploads`` and
 ``protected_uploads``, where each feature built its own path. A feature
 says where its files were with ``register_storage_move``, and
-``flask storage migrate`` (run at start) moves them once into its folder.
+``flask storage migrate`` (``splent storage:migrate``, which a product runs at start) moves them once into its folder.
 """
 
 from __future__ import annotations
