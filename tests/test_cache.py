@@ -97,3 +97,32 @@ def test_the_tests_never_use_redis(app):
     with app.app_context(), patch("redis.Redis.from_url") as connect:
         feature_cache("citation").set("k", b"v")
     connect.assert_not_called()
+
+
+def test_add_is_a_lock_only_one_takes(app):
+    with app.app_context():
+        cache = feature_cache("statistics")
+        assert cache.add("lock", "1", ttl=60) is True
+        assert cache.add("lock", "1", ttl=60) is False
+        cache.delete("lock")
+        assert cache.add("lock", "1", ttl=60) is True
+
+
+def test_add_on_redis_is_set_if_not_there(app):
+    app.config["REDIS_CACHE_URL"] = "redis://cache:6379/1"
+    client = MagicMock()
+    client.set.return_value = None
+    with app.app_context(), patch("redis.Redis.from_url", return_value=client):
+        assert feature_cache("statistics").add("lock", "1", ttl=60) is False
+
+    client.set.assert_called_once_with("statistics:lock", b"1", nx=True, ex=60)
+
+
+def test_a_shared_cache_without_redis_keeps_nothing(app):
+    with app.app_context():
+        cache = feature_cache("statistics", shared=True)
+        assert cache.available is False
+        cache.set("k", b"v")
+        assert cache.get("k") is None
+        assert cache.add("lock", "1") is True
+        assert cache.add("lock", "1") is True

@@ -18,8 +18,12 @@ dictionaries with an expiry. A feature asks here::
 - **Never an error.** A cache that cannot be read is a miss and one that
   cannot be written is skipped, logged once: what is cached can always be
   made again.
+- **Shared only.** ``feature_cache(__name__, shared=True)`` caches only in
+  Redis: what must be the same for every worker (a dashboard every visitor
+  sees) is made again each time rather than kept apart in each process.
 - **Values.** bytes or text with get/set; anything JSON can hold with
-  get_json/set_json.
+  get_json/set_json. ``add`` sets a key only when it is not there, at once
+  for every worker: a lock, so only one of them builds what all are missing.
 """
 
 from __future__ import annotations
@@ -60,6 +64,14 @@ class _Memory:
                 return None
             self._items.move_to_end(key)
             return value
+
+    def add(self, key: str, value: bytes, ttl: int | None) -> bool:
+        with self._lock:
+            item = self._items.get(key)
+            if item is not None and (item[0] is None or item[0] > time.monotonic()):
+                return False
+        self.set(key, value, ttl)
+        return True
 
     def set(self, key: str, value: bytes, ttl: int | None) -> None:
         expires = time.monotonic() + ttl if ttl else None
@@ -111,11 +123,17 @@ def _redis():
 class FeatureCache:
     """The keys of one feature, under ``<feature>:``."""
 
-    def __init__(self, namespace: str):
+    def __init__(self, namespace: str, shared: bool = False):
         self.namespace = namespace
+        self.shared = shared
 
     def _key(self, key: str) -> str:
         return f"{self.namespace}:{key}"
+
+    @property
+    def available(self) -> bool:
+        """Whether anything is kept: always, unless shared without Redis."""
+        return not self.shared or _redis() is not None
 
     def get(self, key: str) -> bytes | None:
         client = _redis()
@@ -125,7 +143,25 @@ class FeatureCache:
             except Exception as error:  # noqa: BLE001
                 _warn("read from Redis", error)
                 return None
+        if self.shared:
+            return None
         return _memory.get(self._key(key))
+
+    def add(self, key: str, value, ttl: int | None = None) -> bool:
+        """Set ``key`` only if it is not there; whether it was set. A cache
+        that cannot answer says yes, so the caller goes on and builds."""
+        if isinstance(value, str):
+            value = value.encode("utf-8")
+        client = _redis()
+        if client is not None:
+            try:
+                return bool(client.set(self._key(key), value, nx=True, ex=ttl or None))
+            except Exception as error:  # noqa: BLE001
+                _warn("write to Redis", error)
+                return True
+        if self.shared:
+            return True
+        return _memory.add(self._key(key), value, ttl)
 
     def set(self, key: str, value, ttl: int | None = None) -> None:
         if isinstance(value, str):
@@ -137,7 +173,8 @@ class FeatureCache:
             except Exception as error:  # noqa: BLE001
                 _warn("write to Redis", error)
             return
-        _memory.set(self._key(key), value, ttl)
+        if not self.shared:
+            _memory.set(self._key(key), value, ttl)
 
     def delete(self, key: str) -> None:
         client = _redis()
@@ -147,7 +184,8 @@ class FeatureCache:
             except Exception as error:  # noqa: BLE001
                 _warn("delete from Redis", error)
             return
-        _memory.delete(self._key(key))
+        if not self.shared:
+            _memory.delete(self._key(key))
 
     def get_json(self, key: str):
         raw = self.get(key)
@@ -162,11 +200,12 @@ class FeatureCache:
         self.set(key, json.dumps(value, separators=(",", ":")), ttl)
 
 
-def feature_cache(import_name: str) -> FeatureCache:
-    """The cache of the feature ``import_name`` (its ``__name__``) names."""
+def feature_cache(import_name: str, shared: bool = False) -> FeatureCache:
+    """The cache of the feature ``import_name`` (its ``__name__``) names;
+    ``shared``, only in Redis."""
     from splent_framework.storage import feature_name
 
-    return FeatureCache(feature_name(import_name))
+    return FeatureCache(feature_name(import_name), shared)
 
 
 def clear_memory() -> None:
