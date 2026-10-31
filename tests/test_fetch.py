@@ -141,8 +141,9 @@ def test_no_redirect_is_followed(status):
 
 
 def test_an_http_error_reads_as_a_message():
-    with pytest.raises(FetchError, match="HTTP 404"):
+    with pytest.raises(FetchError, match="HTTP 404") as error:
         _fetch_answering(_Response(status=404))
+    assert error.value.status == 404
 
 
 def test_the_fetch_stops_at_the_size_limit():

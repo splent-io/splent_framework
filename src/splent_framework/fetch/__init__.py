@@ -39,7 +39,12 @@ CHUNK = 64 * 1024
 
 
 class FetchError(ValueError):
-    """Why an address was not fetched, as a user can read it."""
+    """Why an address was not fetched, as a user can read it. ``status`` is
+    the HTTP status the address answered, when it answered one."""
+
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
 
 
 @dataclass(frozen=True)
@@ -177,7 +182,8 @@ def fetch(
                 continue
             if response.status != 200:
                 raise FetchError(
-                    f"The file could not be fetched (HTTP {response.status})."
+                    f"The file could not be fetched (HTTP {response.status}).",
+                    status=response.status,
                 )
             chunks, size = [], 0
             while True:
