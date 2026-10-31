@@ -232,3 +232,14 @@ def test_an_api_with_a_successor_says_so_and_when_it_goes(app):
     assert answer.headers["Deprecation"] == "@1793491200"
     assert answer.headers["Sunset"] == "Tue, 01 Jun 2027 00:00:00 GMT"
     assert answer.headers["Link"] == '</api/v2/papers>; rel="successor-version"'
+
+
+def test_work_that_goes_on_points_at_where_to_follow_it(app):
+    from splent_framework.api import accepted
+
+    with app.test_request_context("/api/v2/papers/9/publication", method="POST"):
+        answer = accepted("/api/v2/papers/9/publication", {"status": "pending"}, 10)
+    assert answer.status_code == 202
+    assert answer.headers["Location"] == "/api/v2/papers/9/publication"
+    assert answer.headers["Retry-After"] == "10"
+    assert answer.json == {"status": "pending"}

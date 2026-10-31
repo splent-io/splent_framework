@@ -17,6 +17,8 @@ decided here once, after the practices the IETF wrote down:
   that came in meanwhile and the thousandth page costs what the first does.
   The cursor is opaque. ``page_answer`` gives ``{data, page, links}`` (self,
   first, next) and the ``Link`` header (RFC 8288).
+- **Long work** (``accepted``): 202 with ``Location``, the resource whose
+  state says how the work goes, and ``Retry-After``.
 - **Caching** (``conditional``): a strong ETag of the answer, and 304 for a
   client that holds it (If-None-Match).
 - **Deprecation** (``deprecate``): ``Deprecation`` (RFC 9745), ``Sunset``
@@ -382,6 +384,24 @@ def page_answer(data: list, page: Page, **extra):
     response.headers["Link"] = ", ".join(
         f'<{url}>; rel="{rel}"' for rel, url in links.items()
     )
+    return response
+
+
+# ── Work that takes long ────────────────────────────────────────────────
+
+
+def accepted(location: str, body: dict | None = None, retry_after: int = 5):
+    """202 Accepted for work that goes on after the answer: ``Location`` is
+    the resource whose state says how it goes (a publication, a dataset
+    being built), never a task of this process, which another worker of the
+    app does not know; ``Retry-After`` says when to ask it."""
+    response = current_app.response_class(
+        json.dumps(body or {}, ensure_ascii=False, default=_jsonable),
+        status=202,
+        mimetype="application/json",
+    )
+    response.headers["Location"] = location
+    response.headers["Retry-After"] = str(retry_after)
     return response
 
 
