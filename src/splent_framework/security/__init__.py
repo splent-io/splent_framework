@@ -15,6 +15,14 @@ template to remember.
 SQL is the database layer's: the ORM and ``text()`` with bound parameters
 send values apart from the statement, and the CLI's checks refuse a
 statement built from a variable string (product:validate, feature:release).
+Two things a request often chooses get a helper, so nobody builds SQL for
+them:
+
+- ``sort_by(query, requested, allowed)``: an order the request names
+  (``?sort=-published_at``), taken only from the columns ``allowed`` maps,
+  anything else the default.
+- ``contains(column, text)``: a search inside a column, with the request's
+  ``%`` and ``_`` searched for as themselves, not as wildcards.
 """
 
 from __future__ import annotations
@@ -39,3 +47,34 @@ def trusted_or_clean(value) -> Markup:
     from splent_framework.rich_text import sanitize_html
 
     return Markup(sanitize_html(str(value)))
+
+
+def sort_by(query, requested: str | None, allowed: dict, default: str | None = None):
+    """``query`` ordered as ``requested`` says, when it names a key of
+    ``allowed`` (``{"title": Dataset.title, ...}``), a leading ``-`` for
+    descending; else as ``default`` says, else as it was. A request never
+    reaches the SQL: only the columns of ``allowed`` do."""
+    for wanted in (requested, default):
+        key = (wanted or "").strip()
+        descending = key.startswith("-")
+        column = allowed.get(key.lstrip("-")) if key else None
+        if column is not None:
+            return query.order_by(column.desc() if descending else column.asc())
+    return query
+
+
+def like_escaped(text: str, escape: str = "\\") -> str:
+    """``text`` with LIKE's wildcards (``%``, ``_``) and the escape itself
+    escaped, to be searched for as written."""
+    return (
+        str(text)
+        .replace(escape, escape + escape)
+        .replace("%", escape + "%")
+        .replace("_", escape + "_")
+    )
+
+
+def contains(column, text: str):
+    """The condition "``column`` contains ``text``", case as the column's
+    collation says, with ``text`` taken literally."""
+    return column.like(f"%{like_escaped(text)}%", escape="\\")

@@ -83,3 +83,66 @@ def test_a_hook_still_stands_for_the_function_it_wraps(app):
     with app.test_request_context("/"):
         assert get_template_hooks("slot") == [draw]
         assert get_template_hooks("slot")[0].__name__ == "draw"
+
+
+# ── SQL a request chooses ────────────────────────────────────────────────
+
+from sqlalchemy import String  # noqa: E402
+from sqlalchemy.orm import Mapped, mapped_column  # noqa: E402
+
+from splent_framework.db import db as _db  # noqa: E402
+
+
+class Book(_db.Model):
+    __tablename__ = "security_books"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(50))
+
+
+@pytest.fixture
+def books():
+    app = Flask(__name__)
+    app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///:memory:"
+    _db.init_app(app)
+    with app.app_context():
+        _db.create_all()
+        for title in (
+            "b",
+            "a",
+            "c",
+            "100% sure",
+            "1000 sure",
+            "snake_case",
+            "snakeXcase",
+        ):
+            _db.session.add(Book(title=title))
+        _db.session.commit()
+        yield
+        _db.drop_all()
+
+
+def test_an_order_the_request_names_is_taken_from_the_allowed_columns(books):
+    from splent_framework.security import sort_by
+
+    allowed = {"title": Book.title}
+    first = lambda query: query.first().title  # noqa: E731
+    letters = Book.query.filter(Book.title.in_(["a", "b", "c"]))
+    assert [b.title for b in sort_by(letters, "-title", allowed)] == ["c", "b", "a"]
+    assert [b.title for b in sort_by(letters, "title", allowed)] == ["a", "b", "c"]
+    # A column or SQL nobody allowed falls back to the default.
+    injected = sort_by(
+        letters, "id; DROP TABLE security_books", allowed, default="-title"
+    )
+    assert first(injected) == "c"
+    assert Book.query.count() == 7
+
+
+def test_a_search_takes_the_wildcards_as_written(books):
+    from splent_framework.security import contains
+
+    assert [b.title for b in Book.query.filter(contains(Book.title, "100%"))] == [
+        "100% sure"
+    ]
+    assert [b.title for b in Book.query.filter(contains(Book.title, "e_c"))] == [
+        "snake_case"
+    ]
