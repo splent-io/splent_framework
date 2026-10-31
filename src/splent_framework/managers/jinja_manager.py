@@ -22,6 +22,7 @@ from splent_framework.nav.menu_registry import (
     user_menu_sections,
 )
 from splent_framework.rich_text import safe_url, sanitize_html
+from splent_framework.urls import external_url_for
 from splent_framework.settings.settings_schema import get_config, setting_value
 
 
@@ -99,6 +100,10 @@ class JinjaManager:
         # for every feature: {{ empty_state(title, text, icon, action) }}.
         # See empty/__init__.py.
         self.app.jinja_env.globals["empty_state"] = empty_state
+        # A link on the site's own address, never on the request's Host, for
+        # a page a mail is made from: {{ external_url_for("reset.form") }}.
+        # See urls/__init__.py.
+        self.app.jinja_env.globals["external_url_for"] = external_url_for
 
     def _register_filters(self):
         # HTML a feature stored, cut down to the rich text allowlist:
