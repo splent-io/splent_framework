@@ -153,3 +153,21 @@ def test_role_required_denies_role_outside_list(app):
 
 def test_role_required_denies_user_without_role_attribute(app):
     assert _get_admin(app, "norole").status_code == 403
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [("3", 3), (" 7 ", 7), ("2a", 0), ("", 0), (None, 0), ("-4", -4)],
+)
+def test_form_int_reads_a_number_or_the_default(raw, expected):
+    from splent_framework.utils.form_helpers import form_int
+
+    assert form_int({"order": raw}, "order") == expected
+
+
+def test_form_int_holds_the_number_within_its_bounds():
+    from splent_framework.utils.form_helpers import form_int
+
+    assert form_int({"order": "-4"}, "order", low=0) == 0
+    assert form_int({"order": "999"}, "order", high=100) == 100
+    assert form_int({}, "order", default=5) == 5
