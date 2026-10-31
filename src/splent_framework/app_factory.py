@@ -42,6 +42,7 @@ from splent_framework.configuration.default_config import operator_settings
 from splent_framework.configuration.layers import ENVIRONMENT, carry_drift
 from splent_framework.api import init_app as init_api
 from splent_framework.keys import init_app as init_keys
+from splent_framework.sitemap import init_app as init_sitemap
 from splent_framework.storage import init_app as init_storage
 from splent_framework.ui import init_app as init_ui
 
@@ -117,6 +118,8 @@ _PIPELINE = [
     # After the features, which say in init_feature where their files were:
     # the route of the public files and `flask storage migrate`.
     ("storage", lambda app, **kw: init_storage(app)),
+    # After the features, which register their public pages in init_feature.
+    ("sitemap", lambda app, **kw: init_sitemap(app)),
     ("sessions", lambda app, **kw: SessionManager(app)),
     # The session cookie is written by the interface the session feature
     # installed, after every after-request hook, so it is wrapped here.

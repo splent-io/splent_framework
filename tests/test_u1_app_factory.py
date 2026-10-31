@@ -29,6 +29,7 @@ DOCUMENTED_SEQUENCE = [
     "features",
     "ui",
     "storage",
+    "sitemap",
     "sessions",
     "session_cookies",
     "operator_settings",
