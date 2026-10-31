@@ -53,7 +53,10 @@ MAX_LIMIT = 100
 class Problem(Exception):
     """An error a view answers as problem+json: ``Problem(404, "not_found",
     "No dataset with that id.")``. ``errors`` names what is wrong with each
-    field; ``headers`` go with it (Retry-After, WWW-Authenticate)."""
+    field; ``headers`` go with it (Retry-After, WWW-Authenticate); ``extra``
+    are members of the problem's own (RFC 9457 §3.2), such as the reason a
+    token was refused or the limit that was reached. They never replace a
+    standard member."""
 
     def __init__(
         self,
@@ -64,6 +67,7 @@ class Problem(Exception):
         title: str | None = None,
         errors: dict | None = None,
         headers: dict | None = None,
+        extra: dict | None = None,
     ):
         super().__init__(detail or code)
         self.status = status
@@ -72,6 +76,7 @@ class Problem(Exception):
         self.title = title
         self.errors = errors or {}
         self.headers = headers or {}
+        self.extra = dict(extra or {})
 
 
 _TITLES = {
@@ -90,6 +95,7 @@ _TITLES = {
     423: "Locked",
     428: "Precondition required",
     429: "Too many requests",
+    451: "Unavailable for legal reasons",
     500: "Internal error",
     502: "Bad gateway",
     503: "Unavailable",
@@ -111,9 +117,40 @@ _CODES = {
     423: "locked",
     428: "precondition_required",
     429: "too_many_requests",
+    451: "unavailable_for_legal_reasons",
     500: "internal_error",
     502: "bad_gateway",
     503: "unavailable",
+}
+
+
+#: The OpenAPI schema of a problem+json answer, for the documents of the
+#: features' APIs.
+PROBLEM_SCHEMA = {
+    "title": "Problem",
+    "type": "object",
+    "description": "An error, as RFC 9457 writes it",
+    "required": ["type", "title", "status", "code"],
+    "properties": {
+        "type": {"type": "string", "description": "about:blank"},
+        "title": {
+            "type": "string",
+            "description": "What kind of error it is, for a person",
+        },
+        "status": {"type": "integer", "description": "The HTTP status"},
+        "code": {"type": "string", "description": "What went wrong, for a program"},
+        "detail": {
+            "type": "string",
+            "description": "What went wrong this time, for a person",
+        },
+        "instance": {"type": "string", "description": "The path that answered it"},
+        "errors": {
+            "type": "object",
+            "additionalProperties": {"type": "string"},
+            "description": "What is wrong with each field or parameter",
+        },
+    },
+    "additionalProperties": True,
 }
 
 
@@ -131,6 +168,8 @@ def problem_response(problem: Problem):
         body["instance"] = request.path
     if problem.errors:
         body["errors"] = problem.errors
+    for name, value in problem.extra.items():
+        body.setdefault(name, value)
     response = current_app.response_class(
         json.dumps(body, ensure_ascii=False), status=problem.status, mimetype=PROBLEM
     )
@@ -281,7 +320,13 @@ class Page:
 
 
 def paginate(
-    query, order: list, limit: int, cursor: str | None = None, *, total: bool = False
+    query,
+    order: list,
+    limit: int,
+    cursor: str | None = None,
+    *,
+    total: bool = False,
+    value_of=None,
 ) -> Page:
     """A page of ``query``, keyset paginated.
 
@@ -292,6 +337,9 @@ def paginate(
     compared column by column, so no row is skipped or repeated when rows
     come in meanwhile, and no page costs more than the first. ``total``
     counts the rows of the query (a second query; ask for it on purpose).
+    ``value_of(row, column)`` reads a row's value of a column of the order,
+    for a query whose rows do not carry it as an attribute (a column of a
+    joined table).
     """
     from sqlalchemy import and_, or_
 
@@ -327,7 +375,8 @@ def paginate(
     next_cursor = None
     if more and rows:
         last = rows[-1]
-        next_cursor = encode_cursor([_value_of(last, column) for column, _ in order])
+        read = value_of or _value_of
+        next_cursor = encode_cursor([read(last, column) for column, _ in order])
     counted = query.order_by(None).count() if total else None
     return Page(items=rows, limit=limit, next_cursor=next_cursor, total=counted)
 
@@ -411,7 +460,10 @@ def accepted(location: str, body: dict | None = None, retry_after: int = 5):
 
 def conditional(response, private: bool = False):
     """A strong ETag of ``response``'s body, and 304 Not Modified when the
-    client already holds it. Lets caches keep public answers a minute."""
+    client already holds it. Lets caches keep public answers a minute.
+
+    The answer varies with Authorization: a shared cache must not hand the
+    public answer to a request with a token, which may be told more."""
     if response.status_code != 200 or response.direct_passthrough:
         return response
     tag = hashlib.sha256(response.get_data()).hexdigest()[:32]
@@ -419,6 +471,7 @@ def conditional(response, private: bool = False):
     response.headers["Cache-Control"] = (
         "private, no-cache" if private else "public, max-age=60"
     )
+    response.vary.add("Authorization")
     return response.make_conditional(request)
 
 

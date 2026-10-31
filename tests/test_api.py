@@ -220,6 +220,8 @@ def test_a_client_that_holds_the_answer_gets_304(app):
     first = client.get("/api/v2/papers/9")
     tag = first.headers["ETag"]
     assert first.headers["Cache-Control"] == "public, max-age=60"
+    # A shared cache keeps the public answer apart from a token's.
+    assert "Authorization" in first.headers["Vary"]
     again = client.get("/api/v2/papers/9", headers={"If-None-Match": tag})
     assert again.status_code == 304
     assert again.get_data() == b""
@@ -243,3 +245,57 @@ def test_work_that_goes_on_points_at_where_to_follow_it(app):
     assert answer.headers["Location"] == "/api/v2/papers/9/publication"
     assert answer.headers["Retry-After"] == "10"
     assert answer.json == {"status": "pending"}
+
+
+def test_a_problem_carries_members_of_its_own(app):
+    """A refused token's reason, a limit reached: RFC 9457 extension
+    members, which never replace a standard one."""
+    from splent_framework.api import Problem, problem_response
+
+    with app.test_request_context("/api/v2/tokens"):
+        answer = problem_response(
+            Problem(
+                401,
+                "token_revoked",
+                "The token was revoked.",
+                extra={"reason": "revoked", "status": 999},
+            )
+        )
+    body = answer.get_json()
+    assert body["reason"] == "revoked"
+    assert body["status"] == 401
+
+
+def test_451_has_its_title_and_code():
+    from splent_framework.api import _CODES, _TITLES
+
+    assert (_TITLES[451], _CODES[451]) == (
+        "Unavailable for legal reasons",
+        "unavailable_for_legal_reasons",
+    )
+
+
+def test_the_problem_schema_documents_every_member():
+    from splent_framework.api import PROBLEM_SCHEMA
+
+    assert set(PROBLEM_SCHEMA["required"]) == {"type", "title", "status", "code"}
+    assert {"detail", "instance", "errors"} <= set(PROBLEM_SCHEMA["properties"])
+    # Extension members (Problem's extra) are allowed.
+    assert PROBLEM_SCHEMA["additionalProperties"] is True
+
+
+def test_a_page_reads_the_values_of_its_order_as_it_is_told(app):
+    """A row of a joined query does not carry a joined table's column as an
+    attribute; value_of reads it."""
+    _seed(4)
+    read = []
+
+    def value_of(row, column):
+        read.append(column.key)
+        return getattr(row, column.key)
+
+    order = [(Paper.published_at, "desc"), (Paper.id, "asc")]
+    with app.test_request_context("/api/v2/papers"):
+        page = paginate(Paper.query, order, 2, value_of=value_of)
+    assert page.next_cursor
+    assert read == ["published_at", "id"]
