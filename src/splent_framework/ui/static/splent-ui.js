@@ -15,6 +15,21 @@
 // data-reveal on a password field adds a button after it that shows what
 // was typed and hides it again (aria-pressed), so a long password need not
 // be typed twice to be sure of it.
+//
+// SPLENT.fetch(url, options) is fetch with the page's CSRF token on a call
+// to this site that changes something, a plain object as the body sent as
+// JSON, and JSON asked for. SPLENT.json(url, options) answers the body, or
+// throws an Error whose message is the server's own words (a problem's
+// detail or title, an error or message field), else a general one.
+//
+// SPLENT.notify(text, tone) shows a notice in the corner that a screen
+// reader reads too, gone after a few seconds or when closed. tone is
+// success, danger, warning or info.
+//
+// data-busy on a submit button, or SPLENT.busy(button, true), marks it at
+// work while the form is sent: disabled, aria-busy and a spinner, with the
+// words of data-busy when it has some. A page the browser brings back from
+// its history has it ready again.
 (function () {
     'use strict';
 
@@ -27,7 +42,11 @@
         copyFailed: script?.dataset.copyFailed || 'Could not copy',
         show: script?.dataset.revealShow || 'Show password',
         hide: script?.dataset.revealHide || 'Hide password',
+        failed: script?.dataset.failed || 'Something went wrong. Try again.',
+        close: script?.dataset.close || 'Close',
     };
+    const CSRF = script?.dataset.csrf
+        || document.querySelector('input[name="csrf_token"]')?.value || '';
     const asked = new WeakSet();
 
     function element(tag, className, text) {
@@ -222,4 +241,129 @@
     }
 
     document.querySelectorAll('input[type="password"][data-reveal]').forEach(addReveal);
+
+    // ── Calls to the server ─────────────────────────────────────────────
+
+    const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+    function isPlainObject(value) {
+        return value !== null && typeof value === 'object'
+            && Object.getPrototypeOf(value) === Object.prototype;
+    }
+
+    function splentFetch(url, init = {}) {
+        const options = { ...init };
+        const method = (options.method || 'GET').toUpperCase();
+        const headers = new Headers(options.headers || {});
+        if (!headers.has('Accept')) headers.set('Accept', 'application/json');
+        const here = new URL(url, window.location.href).origin === window.location.origin;
+        if (here && !SAFE.has(method) && CSRF && !headers.has('X-CSRFToken')) {
+            headers.set('X-CSRFToken', CSRF);
+        }
+        if (isPlainObject(options.body)) {
+            options.body = JSON.stringify(options.body);
+            if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+        }
+        options.headers = headers;
+        options.credentials = options.credentials || 'same-origin';
+        return window.fetch(url, options);
+    }
+
+    function messageOf(body) {
+        if (!body || typeof body !== 'object') return '';
+        return body.detail || body.message || body.error || body.title || '';
+    }
+
+    async function json(url, init) {
+        let response;
+        try {
+            response = await splentFetch(url, init);
+        } catch (error) {
+            throw new Error(TEXT.failed);
+        }
+        let body = null;
+        try {
+            body = await response.json();
+        } catch (error) {
+            body = null;
+        }
+        if (!response.ok) {
+            const failure = new Error(messageOf(body) || TEXT.failed);
+            failure.status = response.status;
+            failure.body = body;
+            throw failure;
+        }
+        return body;
+    }
+
+    // ── A notice that comes and goes ────────────────────────────────────
+
+    let notices = null;
+    function noticeArea() {
+        if (notices && document.body.contains(notices)) return notices;
+        notices = element('div', 'splent-notices position-fixed bottom-0 end-0 p-3');
+        notices.style.zIndex = '1090';
+        notices.setAttribute('role', 'status');
+        notices.setAttribute('aria-live', 'polite');
+        document.body.append(notices);
+        return notices;
+    }
+
+    function notify(text, tone = 'success') {
+        const kind = ['success', 'danger', 'warning', 'info'].includes(tone) ? tone : 'info';
+        const notice = element('div', `alert alert-${kind} alert-dismissible shadow-sm mb-2`, text);
+        const close = element('button', 'btn-close');
+        close.type = 'button';
+        close.setAttribute('aria-label', TEXT.close);
+        close.addEventListener('click', () => notice.remove());
+        notice.append(close);
+        noticeArea().append(notice);
+        setTimeout(() => notice.remove(), kind === 'danger' ? 10000 : 5000);
+        return notice;
+    }
+
+    // ── A button at work ────────────────────────────────────────────────
+
+    const atWork = new WeakMap();
+
+    function busy(button, on = true) {
+        if (!button) return;
+        if (on) {
+            if (atWork.has(button)) return;
+            atWork.set(button, Array.from(button.childNodes, (node) => node.cloneNode(true)));
+            button.disabled = true;
+            button.setAttribute('aria-busy', 'true');
+            const spinner = element('span', 'spinner-border spinner-border-sm me-2');
+            spinner.setAttribute('aria-hidden', 'true');
+            if (button.dataset.busy) button.textContent = button.dataset.busy;
+            button.prepend(spinner);
+        } else {
+            const original = atWork.get(button);
+            if (!original) return;
+            button.replaceChildren(...original);
+            atWork.delete(button);
+            button.disabled = false;
+            button.removeAttribute('aria-busy');
+        }
+    }
+
+    // After the confirmation's own listener: a form it held back is not sent.
+    document.addEventListener('submit', (event) => {
+        if (event.defaultPrevented) return;
+        const button = event.submitter?.closest('[data-busy]')
+            || event.target.querySelector('[type="submit"][data-busy]');
+        if (button) setTimeout(() => busy(button, true), 0);
+    });
+
+    window.addEventListener('pageshow', (event) => {
+        if (!event.persisted) return;
+        document.querySelectorAll('[data-busy][aria-busy="true"]').forEach((button) => busy(button, false));
+    });
+
+    window.SPLENT = Object.assign(window.SPLENT || {}, {
+        fetch: splentFetch,
+        json,
+        notify,
+        busy,
+    });
 }());

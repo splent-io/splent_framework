@@ -101,3 +101,34 @@ def test_the_reveal_words_come_from_the_page(app):
         tag = str(ui_script())
     assert 'data-reveal-show="Show password"' in tag
     assert 'data-reveal-hide="Hide password"' in tag
+
+
+def test_the_script_hands_the_page_its_csrf_token_and_words():
+    from flask import Flask, render_template_string
+
+    from splent_framework.ui import init_app, ui_script
+
+    app = Flask(__name__)
+    app.config["SECRET_KEY"] = "test"
+    app.jinja_env.globals["_"] = lambda text: text
+    app.jinja_env.globals["csp_nonce"] = lambda: "n"
+    app.jinja_env.globals["csrf_token"] = lambda: "the-token"
+    init_app(app)
+    with app.test_request_context("/"):
+        html = str(ui_script())
+        assert 'data-csrf="the-token"' in html
+        assert 'data-failed="Something went wrong. Try again."' in html
+        del app.jinja_env.globals["csrf_token"]
+        assert 'data-csrf=""' in str(ui_script())
+        assert render_template_string("ok") == "ok"
+
+
+def test_the_script_offers_fetch_notify_and_busy():
+    import pathlib
+
+    import splent_framework.ui as ui
+
+    source = (pathlib.Path(ui.__file__).parent / "static" / "splent-ui.js").read_text()
+    for name in ("fetch: splentFetch", "json,", "notify,", "busy,"):
+        assert name in source
+    assert "X-CSRFToken" in source

@@ -18,6 +18,10 @@
 # language, with the keyboard and focus those give. It replaces the inline
 # onsubmit="return confirm(...)" handlers, which a Content-Security-Policy
 # without 'unsafe-inline' does not run, so the deletion went ahead unasked.
+#
+# SPLENT.fetch and SPLENT.json call the site with the page's CSRF token
+# (data-csrf, below) and read its errors; SPLENT.notify shows a notice and
+# data-busy marks a button at work (see static/splent-ui.js).
 
 from flask import Blueprint, current_app, render_template_string
 from markupsafe import Markup
@@ -38,7 +42,10 @@ _SCRIPT = (
     ' data-copied="{{ _("Copied") }}"'
     ' data-copy-failed="{{ _("Could not copy") }}"'
     ' data-reveal-show="{{ _("Show password") }}"'
-    ' data-reveal-hide="{{ _("Hide password") }}"></script>'
+    ' data-reveal-hide="{{ _("Hide password") }}"'
+    ' data-failed="{{ _("Something went wrong. Try again.") }}"'
+    ' data-close="{{ _("Close") }}"'
+    ' data-csrf="{{ csrf_token() if csrf_token is defined else \'\' }}"></script>'
 )
 
 
