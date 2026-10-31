@@ -38,6 +38,34 @@ def test_the_signal_is_the_one_listeners_already_know(guard):
     assert get_signal("testform-submitting") is guard.signal
 
 
+def test_a_signal_the_feature_defined_keeps_its_listeners():
+    from splent_framework.signals.registry import get_registry, register_listener
+    from splent_framework.signals.signal_utils import define_signal
+
+    signal = define_signal("ownform-submitting", "splent_feature_own")
+    register_listener("ownform-submitting", "splent_feature_captcha")
+
+    guard = form_guard("ownform", "splent_feature_own")
+
+    assert guard.signal is signal
+    assert get_registry()["ownform-submitting"]["listeners"] == [
+        "splent_feature_captcha"
+    ]
+
+
+def test_what_else_the_form_says_goes_to_the_listeners(app, guard):
+    seen = {}
+
+    def listener(sender, post_id=None, **kwargs):
+        seen["post_id"] = post_id
+
+    with guard.signal.connected_to(listener):
+        with app.test_request_context("/", method="POST"):
+            guard.check(post_id=7)
+
+    assert seen == {"post_id": 7}
+
+
 def test_a_listener_that_says_no_turns_the_post_down(app, guard):
     seen = {}
 

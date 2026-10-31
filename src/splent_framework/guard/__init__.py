@@ -38,6 +38,7 @@ from typing import NamedTuple
 from flask import current_app, has_app_context, request
 
 from splent_framework.ratelimit import SharedThrottle, client_ip
+from splent_framework.signals.registry import get_signal
 from splent_framework.signals.signal_utils import define_signal
 
 RATE_LIMITED = "rate_limited"
@@ -63,7 +64,10 @@ class FormGuard:
         self.form = form
         self.setting = setting
         self.default = per_address
-        self.signal = define_signal(f"{form}-submitting", provider)
+        # The feature's own, when its signals.py defined it already: defined
+        # again, the registry would forget who listens to it.
+        name = f"{form}-submitting"
+        self.signal = get_signal(name) or define_signal(name, provider)
         self.throttle = SharedThrottle(f"form.{form}", per_address, window_seconds)
 
     def _budget(self) -> int:
@@ -75,8 +79,9 @@ class FormGuard:
                 return self.default
         return self.default
 
-    def check(self, posted=None) -> Refused | None:
-        """None when the post may go on; otherwise why it may not."""
+    def check(self, posted=None, **extra) -> Refused | None:
+        """None when the post may go on; otherwise why it may not.
+        ``extra`` goes to the listeners with the fields (a comment's post)."""
         address = client_ip()
         self.throttle.max_attempts = self._budget()
         wait = self.throttle.retry_after(address)
@@ -84,7 +89,7 @@ class FormGuard:
             return Refused(RATE_LIMITED, wait)
         self.throttle.record(address)
         posted = request.form if posted is None else posted
-        answers = self.signal.send(None, form=posted, remoteip=address)
+        answers = self.signal.send(None, form=posted, remoteip=address, **extra)
         if any(value is False for _listener, value in answers):
             return Refused(NOT_VERIFIED)
         return None
