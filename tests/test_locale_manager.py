@@ -144,3 +144,17 @@ def test_negotiation_finds_a_regional_locale_written_with_a_hyphen():
     app.config["BABEL_NEGOTIATE_FROM_HEADER"] = True
     with app.test_request_context("/", headers={"Accept-Language": "pt-BR,pt"}):
         assert current_locale() == "pt_BR"
+
+
+def test_dates_are_shown_in_the_products_time_zone():
+    app = Flask(__name__)
+    app.config["TIMEZONE"] = "Europe/Madrid"
+    LocaleManager(app)
+    assert app.config["BABEL_DEFAULT_TIMEZONE"] == "Europe/Madrid"
+
+
+def test_a_zone_for_dates_set_apart_is_kept():
+    app = Flask(__name__)
+    app.config.update(TIMEZONE="Europe/Madrid", BABEL_DEFAULT_TIMEZONE="UTC")
+    LocaleManager(app)
+    assert app.config["BABEL_DEFAULT_TIMEZONE"] == "UTC"

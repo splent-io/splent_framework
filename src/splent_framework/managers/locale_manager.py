@@ -7,6 +7,8 @@ loaded features so that each feature can ship its own translations.
 Configuration (in product config.py or .env):
     BABEL_DEFAULT_LOCALE    — fallback locale (default: "en")
     BABEL_SUPPORTED_LOCALES — list of enabled locales (default: ["en"])
+    BABEL_DEFAULT_TIMEZONE  — the zone dates are shown in: the product's
+                              TIMEZONE unless it sets this one apart
 
 Both spellings of a regional locale are accepted, ``pt_BR`` and ``pt-BR``,
 and stored the way Babel reads them (``pt_BR``).
@@ -136,6 +138,12 @@ class LocaleManager:
 
         app.config.setdefault("BABEL_DEFAULT_LOCALE", "en")
         app.config.setdefault("BABEL_SUPPORTED_LOCALES", ["en"])
+        # The dates of a page in the product's time zone: Babel's own default
+        # is UTC, so a product in Madrid showed every time one or two hours
+        # early while its TIMEZONE said where it is.
+        app.config.setdefault(
+            "BABEL_DEFAULT_TIMEZONE", app.config.get("TIMEZONE") or "UTC"
+        )
 
         # Normalised in place, once: setdefault leaves a value the product
         # wrote untouched, and a hyphenated one would make Babel fail on

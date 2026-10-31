@@ -1,8 +1,8 @@
 """Dates as a person reads them, the same way on every page.
 
 Three Jinja filters, in the language of the page and the product's time
-zone (BABEL_DEFAULT_TIMEZONE, UTC by default; a naive datetime is read as
-UTC):
+zone (BABEL_DEFAULT_TIMEZONE, which is TIMEZONE unless the product sets it
+apart; a naive datetime is read as UTC):
 
     {{ dataset.created_at | date }}        Oct 21, 2026     (es: 21 oct 2026)
     {{ event.starts_at | datetime }}       Oct 21, 2026, 10:47 AM
