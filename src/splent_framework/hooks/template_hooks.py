@@ -128,8 +128,40 @@ def remove_template_hook(name: str, func) -> None:
         _hooks[name] = [entry for entry in _hooks[name] if entry[1] is not func]
 
 
+class _Trusted:
+    """A hook answering its HTML as Markup: a hook's output is markup the
+    feature's own code drew (an autoescaped template, mostly), so the page
+    takes it as such, and ``| safe`` on it changes nothing. A hook that
+    answers data rather than HTML (a list, a dict) answers it untouched.
+    It stands for the function it wraps: equal to it, with its name."""
+
+    def __init__(self, func):
+        self.func = func
+
+    def __call__(self, *args, **kwargs):
+        from markupsafe import Markup
+
+        out = self.func(*args, **kwargs)
+        if isinstance(out, str) and not isinstance(out, Markup):
+            return Markup(out)
+        return out
+
+    def __eq__(self, other):
+        return self.func == getattr(other, "func", other)
+
+    def __hash__(self):
+        return hash(self.func)
+
+    def __getattr__(self, name):
+        return getattr(self.func, name)
+
+    def __repr__(self):
+        return f"<hook {self.func!r}>"
+
+
 def get_template_hooks(name: str) -> list:
-    """Callbacks for a slot, ordered by their registration `order`.
+    """Callbacks for a slot, ordered by their registration `order`, each
+    answering its HTML as Markup (_Trusted).
 
     In a request, the features that own them count as drawn in the page,
     for its Content-Security-Policy (managers/csp.py): the template calls
@@ -138,7 +170,7 @@ def get_template_hooks(name: str) -> list:
     entries = sorted(_hooks.get(name, []), key=_sort_key)
     for entry in entries:
         _painted(entry)
-    return [entry[1] for entry in entries]
+    return [_Trusted(entry[1]) for entry in entries]
 
 
 def render_template_hooks(name: str):

@@ -5,6 +5,7 @@ from splent_framework.context.context_manager import build_jinja_context
 from splent_framework.dates import format_date, format_datetime, time_tag
 from splent_framework.empty import empty_state
 from splent_framework.pages import pager
+from splent_framework.security import escapes, trusted_or_clean
 from splent_framework.utils.text import summary
 from splent_framework.sizes import format_size
 from splent_framework.decorators.decorators import has_role
@@ -106,6 +107,13 @@ class JinjaManager:
         self.app.jinja_env.globals["pager"] = pager
         # {{ post.content | summary }}: plain text for a meta description.
         self.app.jinja_env.filters["summary"] = summary
+        # Escaping is not left to each template. Every template but a plain
+        # text one (a mail body, .txt) escapes what it prints, and | safe
+        # trusts only markup code marked as such (Markup, a hook's output,
+        # tojson): any other string it gets is cleaned as rich text, so a
+        # stored value under | safe cannot run a script (security.py).
+        self.app.jinja_env.autoescape = escapes
+        self.app.jinja_env.filters["safe"] = trusted_or_clean
         # A link on the site's own address, never on the request's Host, for
         # a page a mail is made from: {{ external_url_for("reset.form") }}.
         # See urls/__init__.py.
