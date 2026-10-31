@@ -55,6 +55,12 @@ def register_search_source(
     scopes=None,
     current_scope=None,
     order: int = 100,
+    *,
+    items=None,
+    document=None,
+    fields=None,
+    public: bool = False,
+    card: str | None = None,
 ) -> None:
     """Declare that this feature has material worth searching.
 
@@ -111,6 +117,21 @@ def register_search_source(
             every content feature ever written. Return None when the reader
             is somewhere this source knows nothing about.
         order: lower sorts first when results are grouped by source.
+        items: optional ``() -> iterable`` of the objects to index, with
+            ``document``. Given both, the documents are built from them, and
+            another feature can add a field to each (register_search_field),
+            which a ``fetch`` of finished dicts does not allow.
+        document: ``(item) -> dict | None``, the document of one item, in the
+            shape ``fetch`` yields, or None for one that is not indexed.
+        fields: optional ``{name: Field}`` (schema.text(), keyword(), ...)
+            saying how each part of a document is matched and narrowed. A
+            field not named is stored and not searched.
+        public: True when everything this source indexes may be read by
+            anyone, the published datasets of a hub. A search feature may
+            then answer from the index itself, with exact counts per facet,
+            instead of asking ``resolve`` about every candidate. Left False,
+            the index only ever proposes, as above.
+        card: optional template that draws one result of this source.
     """
     _sources[key] = {
         "key": key,
@@ -122,6 +143,11 @@ def register_search_source(
         "scopes": scopes,
         "current_scope": current_scope,
         "order": order,
+        "items": items,
+        "document": document,
+        "fields": dict(fields or {}),
+        "public": bool(public),
+        "card": card,
     }
 
 
@@ -270,6 +296,120 @@ def get_current_scope() -> str | None:
     return None
 
 
+# ── Fields other features add to a source's documents ────────────────────
+
+_contributions: dict[str, dict[str, dict]] = {}
+
+#: How many items a document batch holds, for the fields computed per batch.
+BATCH = 500
+
+
+def register_search_field(
+    source_key: str, name: str, field, value=None, *, batch=None
+) -> None:
+    """Add the field ``name`` to every document of ``source_key``.
+
+    The feature that knows a value adds it to documents it does not own:
+    factlabel the number of features of each file hubfile indexes, uvl the
+    language level of each model. ``value(item)`` gives it for one item of
+    the source; ``batch(items)`` for a list of them at once, as a list in
+    the same order, so that indexing thousands of files does not ask the
+    database once per file. One of the two is needed. ``field`` is a
+    schema.Field saying how it is narrowed and matched.
+
+    It only reaches sources registered with ``items`` and ``document``.
+    """
+    if value is None and batch is None:
+        raise ValueError("A search field needs value(item) or batch(items).")
+    _contributions.setdefault(source_key, {})[name] = {
+        "name": name,
+        "field": field,
+        "value": value,
+        "batch": batch,
+    }
+
+
+def get_search_fields(source_key: str) -> dict:
+    """The fields of a source's documents, its own and those others add."""
+    source = _sources.get(source_key)
+    fields = dict(source["fields"]) if source else {}
+    for name, contribution in _contributions.get(source_key, {}).items():
+        fields[name] = contribution["field"]
+    return fields
+
+
+def _contributed(source_key: str, items: list) -> list[dict]:
+    """The added fields of each of ``items``, in order. A contributor that
+    fails leaves its field out of this batch and is logged: one feature's
+    bug costs that field, not the whole index."""
+    extra = [{} for _ in items]
+    for name, contribution in _contributions.get(source_key, {}).items():
+        try:
+            if contribution["batch"] is not None:
+                values = list(contribution["batch"](items))
+                if len(values) != len(items):
+                    raise ValueError(
+                        f"batch gave {len(values)} values for {len(items)} items"
+                    )
+            else:
+                values = [contribution["value"](item) for item in items]
+        except Exception:
+            current_app.logger.exception(
+                "search field %r of %r failed; indexing without it", name, source_key
+            )
+            continue
+        for fields, value in zip(extra, values):
+            if value is not None:
+                fields[name] = value
+    return extra
+
+
+def search_documents(source_key: str, items=None):
+    """Every document of a source, or of ``items`` of it, ready to index.
+
+    From ``items`` and ``document`` with the fields other features add,
+    BATCH items at a time; from ``fetch`` for a source that only has that.
+    """
+    source = _sources.get(source_key)
+    if source is None:
+        return
+    if source["items"] is None or source["document"] is None:
+        if items is None and source["fetch"] is not None:
+            yield from source["fetch"]() or ()
+        return
+    pending = []
+    for item in source["items"]() if items is None else items:
+        pending.append(item)
+        if len(pending) == BATCH:
+            yield from _documents_of(source, pending)
+            pending = []
+    if pending:
+        yield from _documents_of(source, pending)
+
+
+def _documents_of(source: dict, items: list):
+    built = []
+    for item in items:
+        document = source["document"](item)
+        if document is not None:
+            built.append((item, document))
+    if not built:
+        return
+    extra = _contributed(source["key"], [item for item, _ in built])
+    for (_, document), fields in zip(built, extra):
+        yield {**document, **fields}
+
+
+def search_document(source_key: str, item) -> dict | None:
+    """The document of one item, for indexing it when it changes."""
+    return next(iter(search_documents(source_key, [item])), None)
+
+
 def clear_search_sources() -> None:
-    """Remove all registered sources. Intended for use in test teardown."""
+    """Remove every source, every added field, facet and sort. For test
+    teardown and for an app that starts again."""
+    from splent_framework.search.schema import clear_search_schema
+
     _sources.clear()
+    _contributions.clear()
+    clear_search_schema()
