@@ -85,3 +85,31 @@ def _on_root(root: str, path: str) -> str:
     if prefix and (path == prefix or path.startswith(prefix + "/")):
         return f"{parts.scheme}://{parts.netloc}{path}"
     return root.rstrip("/") + path
+
+
+def has_endpoint(name: str) -> bool:
+    """Whether the app serves the endpoint ``name`` (a feature's page that
+    may not be in this product), asked instead of importing the feature."""
+    return has_app_context() and name in current_app.view_functions
+
+
+def safe_next_url(candidate) -> str | None:
+    """The ``next`` a form may send the reader to, or None when it must not.
+
+    Only a path on this site qualifies. A full URL, a protocol-relative
+    "//elsewhere.example", the backslash spelling browsers read the same
+    way, or a scheme would make the form an open redirect, so those are
+    ignored rather than refused with an error, since the reader did not
+    write them.
+    """
+    if not isinstance(candidate, str):
+        return None
+    candidate = candidate.strip()
+    if not candidate.startswith("/") or candidate[1:2] in ("/", "\\"):
+        return None
+    if any(ord(char) < 32 for char in candidate):
+        return None
+    parts = urlsplit(candidate)
+    if parts.scheme or parts.netloc:
+        return None
+    return candidate
