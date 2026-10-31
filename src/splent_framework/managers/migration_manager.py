@@ -219,7 +219,9 @@ class MigrationManager:
         try:
             with engine.connect() as conn:
                 row = conn.execute(
-                    text(f"SELECT version_num FROM `{version_table}` LIMIT 1")
+                    text(
+                        f"SELECT version_num FROM `{version_table}` LIMIT 1"
+                    )  # splent: allow sql-from-string
                 ).fetchone()
                 return row[0] if row else None
         except sa_exc.SQLAlchemyError:

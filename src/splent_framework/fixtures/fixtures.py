@@ -26,7 +26,9 @@ def _reset_db():
         quote = conn.dialect.identifier_preparer.quote
         for name in inspect(conn).get_table_names():
             if name != SPLENT_MIGRATIONS_TABLE:
-                conn.execute(text(f"DROP TABLE {quote(name)}"))
+                conn.execute(
+                    text(f"DROP TABLE {quote(name)}")
+                )  # splent: allow sql-from-string
         conn.execute(text("SET FOREIGN_KEY_CHECKS=1"))
         db.metadata.create_all(bind=conn)
         conn.commit()
