@@ -4,6 +4,7 @@ from splent_framework.assets.feature_assets import feature_script, feature_style
 from splent_framework.context.context_manager import build_jinja_context
 from splent_framework.dates import format_date, format_datetime, time_tag
 from splent_framework.empty import empty_state
+from splent_framework.pages import pager
 from splent_framework.sizes import format_size
 from splent_framework.decorators.decorators import has_role
 from splent_framework.hooks.template_hooks import (
@@ -100,6 +101,8 @@ class JinjaManager:
         # for every feature: {{ empty_state(title, text, icon, action) }}.
         # See empty/__init__.py.
         self.app.jinja_env.globals["empty_state"] = empty_state
+        # {{ pager(page) }} under a list paged with pages.page_of().
+        self.app.jinja_env.globals["pager"] = pager
         # A link on the site's own address, never on the request's Host, for
         # a page a mail is made from: {{ external_url_for("reset.form") }}.
         # See urls/__init__.py.
