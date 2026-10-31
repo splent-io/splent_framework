@@ -152,12 +152,46 @@ def test_the_fetch_stops_at_the_size_limit():
 
 
 def test_the_fetch_stops_at_its_time_limit():
-    clock = iter([0, 0, 100, 100])
+    # The clock reads 0 until the body is being read, then 100.
+    times = iter([0, 0, 0, 100])
+
+    def clock():
+        return next(times, 100)
+
     with (
-        patch.object(safe_fetch.time, "monotonic", lambda: next(clock)),
+        patch.object(safe_fetch.time, "monotonic", clock),
         pytest.raises(FetchError, match="too long"),
     ):
         _fetch_answering(_Response(b"x" * 200_000), max_bytes=10**9, timeout=5)
+
+
+def test_each_wait_on_the_socket_gets_only_the_time_left():
+    connection = MagicMock()
+    connection.getresponse.return_value = _Response(b"features")
+    times = iter([0, 1, 3.5, 3.5, 4])
+
+    with (
+        patch.object(safe_fetch.time, "monotonic", lambda: next(times, 4)),
+        _resolving_to(PUBLIC),
+        patch.object(safe_fetch, "_connection", return_value=connection) as opened,
+    ):
+        safe_fetch.fetch(RAW, allowed_hosts=HOSTS, max_bytes=100, timeout=5)
+
+    assert opened.call_args.args[1] == 4  # connecting: 5 less the 1 gone
+    assert connection.sock.settimeout.call_args_list[0].args[0] == 1.5
+
+
+def test_a_read_that_times_out_says_so():
+    connection = MagicMock()
+    response = MagicMock(status=200)
+    response.read1.side_effect = TimeoutError
+    connection.getresponse.return_value = response
+    with (
+        _resolving_to(PUBLIC),
+        patch.object(safe_fetch, "_connection", return_value=connection),
+        pytest.raises(FetchError, match="too long"),
+    ):
+        safe_fetch.fetch(RAW, allowed_hosts=HOSTS, max_bytes=100, timeout=5)
 
 
 def test_a_connection_that_fails_reads_as_unreachable():

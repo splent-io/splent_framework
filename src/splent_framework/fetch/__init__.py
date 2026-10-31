@@ -145,6 +145,14 @@ def _connection(target: Target, timeout: float):
     return connection
 
 
+def _left(deadline: float) -> float:
+    """Seconds left before ``deadline``, or FetchError once it passed."""
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise FetchError("The file took too long to arrive.")
+    return left
+
+
 def fetch(
     url: str,
     *,
@@ -155,11 +163,15 @@ def fetch(
     max_redirects: int = 0,
 ) -> Fetched:
     """The body at ``url``, at most ``max_bytes`` of it, within ``timeout``
-    seconds in all, or FetchError saying why not (see the module doc)."""
+    seconds in all, or FetchError saying why not (see the module doc).
+
+    Every wait on the socket (connecting, the headers, each read of the
+    body) gets only the time left, and the body is read as it arrives, so a
+    server that sends it a byte at a time cannot stretch the limit."""
     deadline = time.monotonic() + timeout
     for _hop in range(max_redirects + 1):
         target = check(url, allowed_hosts)
-        connection = _connection(target, timeout)
+        connection = _connection(target, _left(deadline))
         try:
             try:
                 connection.request(
@@ -186,11 +198,16 @@ def fetch(
                     status=response.status,
                 )
             chunks, size = [], 0
+            read = getattr(response, "read1", None) or response.read
             while True:
-                if time.monotonic() > deadline:
-                    raise FetchError("The file took too long to arrive.")
+                left = _left(deadline)
+                sock = getattr(connection, "sock", None)
+                if sock is not None:
+                    sock.settimeout(left)
                 try:
-                    chunk = response.read(CHUNK)
+                    chunk = read(CHUNK)
+                except TimeoutError as exc:
+                    raise FetchError("The file took too long to arrive.") from exc
                 except (OSError, http.client.HTTPException) as exc:
                     raise FetchError("The file could not be read to the end.") from exc
                 if not chunk:
