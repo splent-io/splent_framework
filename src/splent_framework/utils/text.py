@@ -22,18 +22,25 @@ def slugify(value: str | None) -> str:
 
 
 _TAGS = re.compile(r"<[^>]*>")
+#: Elements whose content is no text a reader sees: dropped whole.
+_HIDDEN = re.compile(
+    r"<(script|style|template|noscript|iframe|object|svg)\b[^>]*>.*?</\1\s*>",
+    re.I | re.S,
+)
 _MARKS = re.compile(r"(^|\s)[#>*_`~\-]+|\[([^\]]*)\]\([^)]*\)|[*_`~]+")
 
 
 def summary(value: str | None, length: int = 160) -> str:
     """The first words of ``value`` as plain text, for a page's description
     (meta description, og:description) or a card: tags and the marks of
-    Markdown dropped, entities read, spaces collapsed, cut at a word within
+    Markdown dropped, scripts and styles with what they hold, entities read,
+    spaces collapsed, cut at a word within
     ``length`` characters with an ellipsis. "" for nothing.
 
     {{ post.content | summary }}
     """
-    text = _TAGS.sub(" ", value or "")
+    text = _HIDDEN.sub(" ", value or "")
+    text = _TAGS.sub(" ", text)
     text = _MARKS.sub(lambda m: f"{m.group(1) or ''}{m.group(2) or ''}", text)
     text = " ".join(html.unescape(text).split())
     if len(text) <= length:

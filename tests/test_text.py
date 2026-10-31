@@ -56,3 +56,10 @@ def test_a_long_text_is_cut_at_a_word():
     cut = summary(text, length=30)
     assert cut.endswith("…") and len(cut) <= 30
     assert "palab…" not in cut
+
+
+def test_a_summary_drops_what_no_reader_sees():
+    from splent_framework.utils.text import summary
+
+    stored = "<p>Intro</p><script>alert(1)</script><style>p{}</style><SCRIPT src=x></SCRIPT>end"
+    assert summary(stored) == "Intro end"
