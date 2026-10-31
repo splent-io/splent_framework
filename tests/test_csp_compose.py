@@ -1,7 +1,9 @@
 """The Content-Security-Policy composed per response from what it drew.
 
 Covers:
-- the base policy, with the request's nonce, report-only, on HTML pages
+- the base policy, with the request's nonce, on HTML pages: enforced in a
+  product with a [tool.splent.csp] table, report-only in one without it,
+  and as SPLENT_CSP says
 - a feature's request goes in only on the pages that draw it, and only
   what the product approves of it
 - sources never added, in an approval and in a request
@@ -23,7 +25,8 @@ from splent_framework.managers import csp
 from splent_framework.managers.jinja_manager import JinjaManager
 from splent_framework.managers.security_headers_manager import SecurityHeadersManager
 
-HEADER = "Content-Security-Policy-Report-Only"
+ENFORCED = "Content-Security-Policy"
+REPORTED = "Content-Security-Policy-Report-Only"
 
 
 @pytest.fixture(autouse=True)
@@ -109,7 +112,7 @@ def app(tmp_path):
 
 def policy(app, path):
     response = app.test_client().get(path)
-    header = response.headers.get(HEADER)
+    header = response.headers.get(ENFORCED) or response.headers.get(REPORTED)
     if header is None:
         return None
     return dict(
@@ -118,8 +121,10 @@ def policy(app, path):
 
 
 def test_a_page_gets_the_base_with_its_nonce(app):
+    # The product has its [tool.splent.csp] table: the policy is enforced.
     response = app.test_client().get("/plain")
-    assert "Content-Security-Policy" not in response.headers
+    assert ENFORCED in response.headers
+    assert REPORTED not in response.headers
     found = policy(app, "/plain")
     assert found["default-src"] == ["'self'"]
     assert found["object-src"] == ["'none'"]
@@ -136,7 +141,7 @@ def test_the_nonce_is_the_one_the_page_carries(app):
 
     response = app.test_client().get("/nonced")
     nonce = response.get_data(as_text=True).split('nonce="')[1].split('"')[0]
-    assert f"'nonce-{nonce}'" in response.headers[HEADER]
+    assert f"'nonce-{nonce}'" in response.headers[ENFORCED]
 
 
 def test_the_view_of_a_feature_gets_what_it_asked_and_the_product_approved(app):
@@ -227,7 +232,7 @@ def test_the_full_name_of_a_feature_approves_the_same():
 def test_a_view_with_its_own_policy_keeps_it(app):
     response = app.test_client().get("/own")
     assert response.headers["Content-Security-Policy"] == "sandbox"
-    assert HEADER not in response.headers
+    assert REPORTED not in response.headers
 
 
 def test_json_gets_no_policy(app):
@@ -238,7 +243,7 @@ def test_an_explicit_policy_is_sent_instead(app):
     app.config["SPLENT_CONTENT_SECURITY_POLICY"] = "default-src 'self'"
     response = app.test_client().get("/sandbox/run")
     assert response.headers["Content-Security-Policy"] == "default-src 'self'"
-    assert HEADER not in response.headers
+    assert REPORTED not in response.headers
 
 
 def test_off_sends_nothing(app):
@@ -246,18 +251,30 @@ def test_off_sends_nothing(app):
     assert policy(app, "/plain") is None
 
 
-def test_a_product_that_approves_nothing_sends_nothing_unless_asked(app):
+def test_a_product_without_the_table_gets_it_report_only(app):
+    """Before it reviews what its features ask for, it reports what would
+    break, in the browser's console, without breaking it."""
     app.config.pop(csp.APPROVED_CONFIG)
-    assert policy(app, "/plain") is None
-    app.config["SPLENT_CSP"] = "report-only"
-    assert policy(app, "/plain") is not None
-
-
-def test_enforcing_is_not_offered_yet(app):
+    response = app.test_client().get("/plain")
+    assert REPORTED in response.headers
+    assert ENFORCED not in response.headers
     app.config["SPLENT_CSP"] = "enforce"
     response = app.test_client().get("/plain")
-    assert HEADER in response.headers
-    assert "Content-Security-Policy" not in response.headers
+    assert ENFORCED in response.headers
+
+
+def test_report_only_is_asked_for_by_name(app):
+    app.config["SPLENT_CSP"] = "report-only"
+    response = app.test_client().get("/plain")
+    assert REPORTED in response.headers
+    assert ENFORCED not in response.headers
+
+
+def test_an_unknown_mode_reports_only(app, caplog):
+    app.config["SPLENT_CSP"] = "strict"
+    response = app.test_client().get("/plain")
+    assert REPORTED in response.headers
+    assert "none of enforce, report-only or off" in caplog.text
 
 
 def test_the_product_table_is_read_at_boot(tmp_path, monkeypatch):

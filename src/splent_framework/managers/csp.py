@@ -42,12 +42,18 @@ The features drawn in a response are the view's own and those noted by
 hooks (assets/feature_assets.py): a hook draws one feature's markup in
 another's page, and its sources go with it.
 
-The policy goes out as ``Content-Security-Policy-Report-Only``, which
-reports what would break without breaking anything, on every HTML page. It
-is on when the product has a ``[tool.splent.csp]`` table, an empty one
-included, or when ``SPLENT_CSP=report-only``; ``SPLENT_CSP=off`` turns it
-off. A policy written in ``SPLENT_CONTENT_SECURITY_POLICY`` is sent instead,
-as written, and so is one a view set itself.
+Every HTML page gets it. A product with a ``[tool.splent.csp]`` table, an
+empty one included, has reviewed what its features ask for, and the policy
+is enforced (``Content-Security-Policy``): a script the page did not draw
+with its nonce does not run, whatever got into the page. A product without
+the table gets it as ``Content-Security-Policy-Report-Only``, which reports
+in the browser's console what would break without breaking anything, until
+it adds the table. product:create writes one, so a new product enforces it
+from the start.
+
+``SPLENT_CSP`` overrides that: ``enforce``, ``report-only`` or ``off``. A
+policy written in ``SPLENT_CONTENT_SECURITY_POLICY`` is sent instead, as
+written, and so is one a view set itself.
 """
 
 import logging
@@ -58,11 +64,15 @@ logger = logging.getLogger(__name__)
 
 #: Where the product's [tool.splent.csp] lands, by feature blueprint name.
 APPROVED_CONFIG = "SPLENT_CSP_APPROVED"
-#: "report-only" or "off"; unset, on when the product approves anything.
+#: "enforce", "report-only" or "off"; unset, enforce when the product has
+#: its [tool.splent.csp] table and report-only when it has none.
 MODE_SETTING = "SPLENT_CSP"
+ENFORCE = "enforce"
 REPORT_ONLY = "report-only"
 OFF = "off"
 HEADER = "Content-Security-Policy-Report-Only"
+#: The header each mode sends the policy in.
+HEADERS = {ENFORCE: "Content-Security-Policy", REPORT_ONLY: HEADER}
 
 NONCE = "'nonce-{nonce}'"
 BASE = (
@@ -175,20 +185,22 @@ def granted(asked: dict, approved: dict) -> dict[str, list[str]]:
 
 
 def mode(app) -> str:
-    """REPORT_ONLY or OFF, for this app."""
+    """ENFORCE, REPORT_ONLY or OFF, for this app."""
     from splent_framework.managers.security_headers_manager import setting
 
     value = setting(app, MODE_SETTING)
     text = str(value).strip().lower() if value is not None else ""
     if text in ("", "auto"):
-        return REPORT_ONLY if app.config.get(APPROVED_CONFIG) is not None else OFF
+        reviewed = app.config.get(APPROVED_CONFIG) is not None
+        return ENFORCE if reviewed else REPORT_ONLY
     if text in (OFF, "false", "0", "no", "none"):
         return OFF
+    if text in (ENFORCE, "on", "true", "1", "yes"):
+        return ENFORCE
     if text != REPORT_ONLY:
-        # Enforcing the composed policy is a later step: until every page
-        # draws its scripts with a nonce, it would break them.
         logger.warning(
-            "%s is %r; the composed policy is sent report-only for now.",
+            "%s is %r, which is none of enforce, report-only or off; the "
+            "policy is sent report-only.",
             MODE_SETTING,
             value,
         )

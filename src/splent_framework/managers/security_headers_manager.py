@@ -45,31 +45,17 @@ The policy, applied after every request:
     off by default because they bind other hosts of the same domain too.
 
 ``Content-Security-Policy``
-    Opt in. Templates written before this policy existed carry inline
-    scripts and styles that a strict policy would block, so nothing is sent
-    unless ``SPLENT_CONTENT_SECURITY_POLICY`` holds a policy. With
-    ``SPLENT_CSP_REPORT_ONLY=true`` it goes out as
-    ``Content-Security-Policy-Report-Only``, which reports what would break
-    without breaking it.
+    Composed per page from the features the page drew, with the request's
+    nonce, :func:`csp_nonce`, which templates read as ``csp_nonce()`` and
+    put on the tags they own (``<script nonce="{{ csp_nonce() }}">``).
+    Enforced in a product with a ``[tool.splent.csp]`` table, and sent as
+    ``Content-Security-Policy-Report-Only`` in one without it.
+    managers/csp.py explains how, and ``SPLENT_CSP`` (``enforce``,
+    ``report-only``, ``off``) overrides it.
 
-    Without a policy written there, a product that approves what its
-    features ask for (``[tool.splent.csp]``, or ``SPLENT_CSP=report-only``)
-    gets one composed per page from the features the page drew, report-only
-    for now. managers/csp.py explains how.
-
-    The policy is sent exactly as written. Each request also has a nonce,
-    :func:`csp_nonce`, which templates read as ``csp_nonce()`` and put on the
-    tags they own (``<script nonce="{{ csp_nonce() }}">``). Nothing adds it to
-    the header yet, so it changes nothing today. A later version will add
-    ``'nonce-<value>'`` to the ``script-src`` and ``style-src`` of the policy
-    it sends, asking the same function from this hook, and a tag that
-    carries the nonce now is allowed then without being touched again.
-
-    Once a directive carries a nonce, browsers ignore ``'unsafe-inline'``
-    in it, so every inline script or style without the nonce stops
-    running. That version will therefore add the nonce only to a policy
-    that asks for it, and never to one that relies on ``'unsafe-inline'``,
-    which keeps working as written.
+    A policy written in ``SPLENT_CONTENT_SECURITY_POLICY`` is sent instead,
+    exactly as written; with ``SPLENT_CSP_REPORT_ONLY=true`` it goes out as
+    ``Content-Security-Policy-Report-Only``.
 
 A header that a view or a feature already set is kept as it is, so an
 endpoint meant to be embedded elsewhere sets its own X-Frame-Options or
@@ -273,7 +259,7 @@ class SecurityHeadersManager:
         elif SecurityHeadersManager._composes(app, response):
             from splent_framework.assets.feature_assets import painted_features
 
-            headers[csp_policy.HEADER] = csp_policy.compose(
+            headers[csp_policy.HEADERS[csp_policy.mode(app)]] = csp_policy.compose(
                 csp_nonce(), painted_features(), app
             )
 

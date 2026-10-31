@@ -110,10 +110,10 @@ class TestAlwaysOn:
             assert headers["X-Content-Type-Options"] == "nosniff"
             assert headers["X-Frame-Options"] == "SAMEORIGIN"
 
-    def test_no_csp_unless_asked_for(self, app):
+    def test_a_product_without_its_csp_table_only_reports(self, app):
         headers = _get(app).headers
         assert "Content-Security-Policy" not in headers
-        assert "Content-Security-Policy-Report-Only" not in headers
+        assert "default-src 'self'" in headers["Content-Security-Policy-Report-Only"]
 
     def test_a_header_the_view_set_is_kept(self, app):
         headers = _get(app, "/embed").headers

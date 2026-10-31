@@ -102,10 +102,11 @@ class TestHeaders:
     def test_the_global_is_registered(self, app):
         assert app.jinja_env.globals["csp_nonce"] is csp_nonce
 
-    def test_no_policy_is_sent_because_of_it(self, app):
+    def test_a_product_without_its_csp_table_only_reports(self, app):
         response = app.test_client().get("/page")
         assert "Content-Security-Policy" not in response.headers
-        assert "Content-Security-Policy-Report-Only" not in response.headers
+        policy = response.headers["Content-Security-Policy-Report-Only"]
+        assert f"'nonce-{nonces(response.get_data(as_text=True))[0]}'" in policy
 
     def test_a_configured_policy_is_sent_as_written(self, app):
         app.config["SPLENT_CONTENT_SECURITY_POLICY"] = "default-src 'self'"
