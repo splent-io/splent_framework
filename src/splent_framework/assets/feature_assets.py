@@ -298,7 +298,8 @@ def feature_script(feature: str, entry: str | None = None, *, defer: bool = True
     tags = _script_tags(feature, entry, defer, set())
     if not tags:
         return Markup("")
-    return Markup(_runtime_tag() + "\n".join(tags))
+    # Every attribute of the tags went through _attributes or escape().
+    return Markup(_runtime_tag() + "\n".join(tags))  # splent: allow markup-from-string
 
 
 def feature_style(feature: str, entry: str | None = None):

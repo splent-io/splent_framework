@@ -201,7 +201,9 @@ def icon(
     attrs = "".join(
         f' {key}="{escape(value)}"' for key, value in icon_set.attrs.items()
     )
-    return Markup(
+    # classes, attrs and a11y are escaped above, size is a number, and body
+    # is the set's own SVG file.
+    return Markup(  # splent: allow markup-from-string
         f'<svg xmlns="http://www.w3.org/2000/svg" class="{classes}" '
         f'width="{size}" height="{size}"{attrs}{a11y}>{body}</svg>'
     )
