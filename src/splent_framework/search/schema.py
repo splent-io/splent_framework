@@ -118,7 +118,8 @@ class Facet:
     ``group`` gathers facets under a heading on the page ("Models",
     "Datasets"), and ``order`` places it among the others, lower first.
     ``size`` caps the values a TERMS facet lists. ``labels`` names the
-    values a TERMS facet stores as codes.
+    values a TERMS facet stores as codes: a dict, or ``(value) -> label``
+    for names only known later (a type another feature registers).
     """
 
     key: str
@@ -138,6 +139,15 @@ class Facet:
 
     def applies_to(self, source_key: str) -> bool:
         return not self.sources or source_key in self.sources
+
+    def label_of(self, value):
+        """What a page calls one of its values."""
+        if callable(self.labels):
+            try:
+                return self.labels(value) or value
+            except Exception:
+                return value
+        return self.labels.get(value, value)
 
 
 @dataclass(frozen=True)
@@ -177,7 +187,7 @@ def register_search_facet(
         group,
         order,
         size,
-        dict(labels or {}),
+        labels if callable(labels) else dict(labels or {}),
         help,
     )
     _facets[key] = facet
