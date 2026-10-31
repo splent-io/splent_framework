@@ -22,6 +22,7 @@ DOCUMENTED_SEQUENCE = [
     "database",
     "logging",
     "error_handlers",
+    "api",
     "locale",
     "jinja_context",
     "csrf_prepare",

@@ -40,6 +40,7 @@ from splent_framework.managers.task_manager import TaskManager
 from splent_framework.managers.config_manager import resolve_config_name
 from splent_framework.configuration.default_config import operator_settings
 from splent_framework.configuration.layers import ENVIRONMENT, carry_drift
+from splent_framework.api import init_app as init_api
 from splent_framework.keys import init_app as init_keys
 from splent_framework.storage import init_app as init_storage
 from splent_framework.ui import init_app as init_ui
@@ -95,6 +96,9 @@ _PIPELINE = [
         "error_handlers",
         lambda app, **kw: ErrorHandlerManager(app).register_error_handlers(),
     ),
+    # Under /api an error is problem+json, not the HTML page of the handlers
+    # above nor of a feature that replaces them (api/__init__.py).
+    ("api", lambda app, **kw: init_api(app)),
     ("locale", lambda app, **kw: LocaleManager(app)),
     ("jinja_context", lambda app, **kw: JinjaManager(app, kw.get("context", {}))),
     # Before the features, so a feature that needs to exempt an endpoint (a
