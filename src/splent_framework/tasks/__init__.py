@@ -41,7 +41,10 @@ Every mode:
 - retries a failed attempt up to the task's ``retries`` (at most 10),
   waiting ``backoff`` seconds and twice as long each time after;
 - records each run: :func:`get_run` answers its status, attempts, times
-  and the last error, without the traceback, which goes to the log.
+  and the last error, without the traceback, which goes to the log;
+- lets a task say how far it is with :func:`report_progress` (done, total,
+  note), which the run carries (``progress`` from 0 to 1), so a page can
+  show a long task's progress.
 
 Arguments must be JSON values in every mode, so that a test in sync mode
 fails on what a queue would refuse. Pass ids and read the rows in the task:
@@ -65,6 +68,7 @@ from splent_framework.tasks.runs import (
     TIMED_OUT,
     WAITING,
     TaskRun,
+    report_progress,
 )
 
 __all__ = [
@@ -81,6 +85,7 @@ __all__ = [
     "TaskSpec",
     "enqueue",
     "get_run",
+    "report_progress",
     "resolve",
     "task",
     "wait",

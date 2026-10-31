@@ -6,9 +6,12 @@ sync and thread modes the runs live in the process, the last
 lives for TASKS_RUN_TTL seconds after it ends.
 """
 
+import contextvars
 import threading
+import time
 import uuid
 from collections import OrderedDict
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 
@@ -55,6 +58,18 @@ class TaskRun:
     started_at: datetime | None = None
     finished_at: datetime | None = None
     error: str | None = None
+    #: How far the task says it is (report_progress): how much is done, of
+    #: how much, and a word about what it is doing. None until it says.
+    progress_done: int | None = None
+    progress_total: int | None = None
+    progress_note: str | None = None
+
+    @property
+    def progress(self) -> float | None:
+        """The share done, from 0 to 1, when the task said a total."""
+        if self.progress_done is None or not self.progress_total:
+            return None
+        return min(1.0, self.progress_done / self.progress_total)
 
     @property
     def ended(self) -> bool:
@@ -80,6 +95,7 @@ class TaskRun:
             if data[name] is not None:
                 data[name] = data[name].isoformat()
         data["overdue"] = self.overdue
+        data["progress"] = self.progress
         return data
 
 
@@ -165,3 +181,48 @@ class RunStore:
             run.id
         ):
             del self._waiting_keys[(run.task, run.key)]
+
+
+# ── How far a task is ────────────────────────────────────────────────────
+
+_reporter = contextvars.ContextVar("splent_task_progress", default=None)
+
+
+def report_progress(done, total=None, note: str | None = None) -> None:
+    """Say, from inside a task, how far it is: ``done`` of ``total`` (the
+    files of a dataset ingested so far, say), with a short ``note``. Whoever
+    follows the run reads it from get_run (progress_done, progress_total,
+    progress_note, progress). Outside a task it does nothing, so the same
+    code runs as a task and in a request."""
+    reporter = _reporter.get()
+    if reporter is None:
+        return
+    reporter(
+        int(done),
+        None if total is None else int(total),
+        None if note is None else str(note)[:200],
+    )
+
+
+@contextmanager
+def reporting(reporter, every: float = 0.0):
+    """Let report_progress reach ``reporter(done, total, note)`` while the
+    block runs, at most once each ``every`` seconds, and always the last
+    word when the block ends."""
+    last = {"at": 0.0, "pending": None}
+
+    def throttled(done, total, note):
+        now = time.monotonic()
+        if every and now - last["at"] < every and (total is None or done < total):
+            last["pending"] = (done, total, note)
+            return
+        last["at"], last["pending"] = now, None
+        reporter(done, total, note)
+
+    token = _reporter.set(throttled)
+    try:
+        yield
+    finally:
+        _reporter.reset(token)
+        if last["pending"] is not None:
+            reporter(*last["pending"])

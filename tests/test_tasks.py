@@ -615,3 +615,45 @@ def test_the_healthcheck_builds_no_app_and_reads_the_deadline(tmp_path, monkeypa
     assert tasks_worker.main(["--check"]) == 1
     path.write_text("not a time\n")
     assert tasks_worker.main(["--check"]) == 1
+
+
+@task
+def ingest(label, files):
+    """A long task that says how far it is after each file."""
+    from splent_framework.tasks import report_progress
+
+    for n in range(1, files + 1):
+        report_progress(n, files, f"file {n}")
+    SEEN.setdefault(label, []).append("done")
+
+
+@pytest.mark.parametrize("mode", ["sync", "thread"])
+def test_a_task_says_how_far_it_is(make_app, mode):
+    """report_progress reaches the run: how much is done, of how much, and
+    the share, which a page that follows a long task shows."""
+    from splent_framework.tasks import report_progress
+
+    app = make_app(mode)
+    with app.app_context():
+        run = enqueue(ingest, {"label": "files", "files": 4})
+        wait(5)
+        done = get_run(run.id)
+
+    assert SEEN["files"] == ["done"]
+    assert (done.progress_done, done.progress_total, done.progress_note) == (
+        4,
+        4,
+        "file 4",
+    )
+    assert done.progress == 1.0 and done.as_dict()["progress"] == 1.0
+    report_progress(1, 2)  # outside a task: nothing, and no error
+
+
+def test_reporting_is_throttled_but_keeps_the_last_word():
+    from splent_framework.tasks.runs import report_progress, reporting
+
+    said = []
+    with reporting(lambda *word: said.append(word), every=60):
+        for n in range(1, 6):
+            report_progress(n, 10)
+    assert said == [(1, 10, None), (5, 10, None)]

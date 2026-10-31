@@ -105,8 +105,17 @@ def perform(task, kwargs, key=None):
             job.save_meta()
         run_id = job.id if job is not None else "-"
         spec = resolve(task)
+
+        def keep(done, total, note):
+            if job is not None:
+                job.meta["progress"] = [done, total, note]
+                job.save_meta()
+
         try:
-            spec.func(**kwargs)
+            # Into the job's meta at most twice a second: a task that says
+            # where it is after every file must not write Redis that often.
+            with runs.reporting(keep, every=0.5):
+                spec.func(**kwargs)
         except JobTimeoutException as exc:
             _record(job, exc, timed_out=True)
             logger.error(

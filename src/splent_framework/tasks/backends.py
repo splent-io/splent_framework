@@ -80,7 +80,15 @@ class LocalBackend:
             # Its own context, hence its own database session: a task never
             # sees, or commits, what the code that enqueued it left pending.
             with self.app.app_context():
-                spec.func(**run.kwargs)
+                with runs.reporting(
+                    lambda done, total, note: self.store.update(
+                        run_id,
+                        progress_done=done,
+                        progress_total=total,
+                        progress_note=note,
+                    )
+                ):
+                    spec.func(**run.kwargs)
         except Exception as exc:
             ended = runs.now()
             if attempt < run.max_attempts:
@@ -441,4 +449,7 @@ def run_from_job(job) -> runs.TaskRun:
         started_at=_aware(job.started_at),
         finished_at=_aware(job.ended_at),
         error=error if mapped != runs.SUCCEEDED else None,
+        progress_done=(meta.get("progress") or [None, None, None])[0],
+        progress_total=(meta.get("progress") or [None, None, None])[1],
+        progress_note=(meta.get("progress") or [None, None, None])[2],
     )
