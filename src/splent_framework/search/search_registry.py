@@ -61,6 +61,7 @@ def register_search_source(
     fields=None,
     public: bool = False,
     card: str | None = None,
+    present=None,
 ) -> None:
     """Declare that this feature has material worth searching.
 
@@ -132,6 +133,10 @@ def register_search_source(
             instead of asking ``resolve`` about every candidate. Left False,
             the index only ever proposes, as above.
         card: optional template that draws one result of this source.
+        present: optional ``(document) -> dict``, what a page or an API
+            shows of one result of a public source read from the index: its
+            absolute address, its dates and sizes in words. Without it, the
+            document as it was stored.
     """
     _sources[key] = {
         "key": key,
@@ -148,6 +153,7 @@ def register_search_source(
         "fields": dict(fields or {}),
         "public": bool(public),
         "card": card,
+        "present": present,
     }
 
 
@@ -403,6 +409,22 @@ def _documents_of(source: dict, items: list):
 def search_document(source_key: str, item) -> dict | None:
     """The document of one item, for indexing it when it changes."""
     return next(iter(search_documents(source_key, [item])), None)
+
+
+def present_search_result(source_key: str, document: dict) -> dict:
+    """What is shown of one result of a public source: its ``present`` of
+    the stored document, or the document itself. A presenter that fails
+    gives the stored document, logged: a search does not fail on one hit."""
+    source = _sources.get(source_key)
+    if source is None or source.get("present") is None:
+        return dict(document)
+    try:
+        return source["present"](dict(document))
+    except Exception:
+        current_app.logger.exception(
+            "search presenter of %r failed; showing the stored document", source_key
+        )
+        return dict(document)
 
 
 def clear_search_sources() -> None:

@@ -153,3 +153,28 @@ def test_a_new_app_starts_with_nothing(app):
 
     assert get_search_fields("files") == {}
     assert get_search_facets() == [] and get_search_sorts() == []
+
+
+def test_a_public_source_says_how_a_result_is_shown(app):
+    from splent_framework.search import present_search_result
+
+    register_search_source(
+        "files",
+        "Files",
+        fetch=None,
+        resolve=lambda doc_id, user: None,
+        public=True,
+        present=lambda doc: {**doc, "url": "https://hub/" + doc["path"]},
+    )
+    register_search_source(
+        "broken",
+        "Broken",
+        fetch=None,
+        resolve=lambda doc_id, user: None,
+        public=True,
+        present=lambda doc: doc["missing"],
+    )
+
+    assert present_search_result("files", {"path": "a"})["url"] == "https://hub/a"
+    assert present_search_result("broken", {"path": "a"}) == {"path": "a"}
+    assert present_search_result("nobody", {"path": "a"}) == {"path": "a"}

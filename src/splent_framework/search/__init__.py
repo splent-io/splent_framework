@@ -35,6 +35,7 @@ from splent_framework.search.search_registry import (  # noqa: F401
     get_search_fields,
     get_search_source,
     get_search_sources,
+    present_search_result,
     register_search_field,
     register_search_source,
     search_document,
