@@ -42,8 +42,10 @@ class Field:
     ``boost`` weighs a match in it against the others. ``suggest`` matches
     it while the reader is still typing a word, by its beginning. ``text``
     makes a keyword (a tag, a type) matched by the words typed as well as
-    narrowed by exactly. ``properties`` are the parts of a NESTED field,
-    one entry each of a list (the authors of a dataset).
+    narrowed by exactly. ``parts`` splits a name at its underscores, dots
+    and dashes, so "model_v2.uvl" is found by "model", "v2" or "uvl".
+    ``properties`` are the parts of a NESTED field, one entry each of a
+    list (the authors of a dataset).
     """
 
     kind: str
@@ -51,6 +53,7 @@ class Field:
     suggest: bool = False
     text: bool = False
     properties: tuple = ()
+    parts: bool = False
 
     def __post_init__(self):
         if self.kind not in KINDS:
@@ -62,8 +65,8 @@ class Field:
         return self.kind == TEXT or (self.kind == KEYWORD and self.text)
 
 
-def text(boost: float = 1.0, suggest: bool = False) -> Field:
-    return Field(TEXT, boost=boost, suggest=suggest)
+def text(boost: float = 1.0, suggest: bool = False, parts: bool = False) -> Field:
+    return Field(TEXT, boost=boost, suggest=suggest, parts=parts)
 
 
 def keyword(text: bool = False, boost: float = 1.0) -> Field:
