@@ -34,3 +34,20 @@ def test_past_its_memory_it_stops_without_taking_the_caller():
 def test_an_error_says_what_it_was():
     with pytest.raises(IsolatedFailed, match="no such model"):
         run_isolated(isolated_work.fail, timeout=30)
+
+
+def test_an_app_that_says_so_runs_it_in_the_caller():
+    """The testing configuration does (ISOLATED_INLINE): a child per model
+    cost a suite an hour of imports. Errors come as the isolated ones."""
+    import os
+
+    from flask import Flask
+
+    from splent_framework.tasks.isolated import IsolatedFailed, run_isolated
+
+    app = Flask(__name__)
+    app.config["ISOLATED_INLINE"] = True
+    with app.app_context():
+        assert run_isolated(os.getpid, timeout=5) == os.getpid()
+        with pytest.raises(IsolatedFailed, match="ZeroDivisionError"):
+            run_isolated(divmod, 1, 0, timeout=5)

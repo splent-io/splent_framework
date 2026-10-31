@@ -22,6 +22,12 @@ pickled) and need no app context: a path in, a result out.
 
 All three are ``IsolatedFailed``, so a caller that only needs to know it
 failed catches that one.
+
+With ``ISOLATED_INLINE`` in the app's config (the testing configuration
+sets it) the function runs in the caller, with no limit: a child process
+costs seconds of imports, and a suite that makes hundreds of models spent
+an hour starting them. Its errors still come as the three above. A test of
+the isolation itself sets it to False, or runs without an app.
 """
 
 from __future__ import annotations
@@ -65,8 +71,26 @@ def _child(conn, memory_bytes, func, args, kwargs):
         conn.close()
 
 
+def _inline() -> bool:
+    """Whether the app being served runs isolated work in the caller."""
+    from flask import current_app, has_app_context
+
+    return has_app_context() and bool(current_app.config.get("ISOLATED_INLINE"))
+
+
+def _run_inline(func, args, kwargs):
+    try:
+        return func(*args, **kwargs)
+    except MemoryError as exc:
+        raise IsolatedMemoryError(f"{func.__qualname__} ran out of memory") from exc
+    except Exception as exc:
+        raise IsolatedFailed(f"{type(exc).__name__}: {exc}") from exc
+
+
 def run_isolated(func, *args, timeout: float, memory_mb: int | None = None, **kwargs):
     """``func(*args, **kwargs)`` in a child process (see the module doc)."""
+    if _inline():
+        return _run_inline(func, args, kwargs)
     context = multiprocessing.get_context("spawn")
     receiver, sender = context.Pipe(duplex=False)
     memory_bytes = int(memory_mb * 1024 * 1024) if memory_mb else None

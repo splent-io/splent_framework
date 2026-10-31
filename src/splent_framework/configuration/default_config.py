@@ -355,6 +355,9 @@ class TestingConfig(Config):
         # built, so a test that wants another one builds its own app.
         self.TASKS_MODE = "sync"
         self.environment_values.pop("TASKS_MODE", None)
+        # And their isolated work too (tasks/isolated.py): a child process
+        # per model made a suite wait an hour for imports.
+        self.ISOLATED_INLINE = True
         self.SQLALCHEMY_DATABASE_URI = _build_db_uri(
             "MARIADB_TEST_DATABASE", "default_test_db"
         )
