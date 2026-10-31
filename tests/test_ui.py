@@ -6,6 +6,7 @@ Covers:
   the words of its dialog
 - registering it again, for another app, adds it to the slot once
 - the script asks with data-confirm, on forms, links and buttons
+- data-submit-on-change and data-submit-on-blur send a field's form
 """
 
 from pathlib import Path
@@ -121,6 +122,17 @@ def test_the_script_hands_the_page_its_csrf_token_and_words():
         del app.jinja_env.globals["csrf_token"]
         assert 'data-csrf=""' in str(ui_script())
         assert render_template_string("ok") == "ok"
+
+
+def test_the_script_sends_a_form_from_its_fields():
+    # data-submit-on-change and data-submit-on-blur, so a template needs no
+    # onchange= or onblur=, which the Content-Security-Policy blocks.
+    text = SCRIPT.read_text()
+    assert "[data-submit-on-change]" in text
+    assert "[data-submit-on-blur]" in text
+    assert "field.value !== field.defaultValue" in text
+    assert text.count("form.requestSubmit()") == 2
+    assert ".submit()" not in text
 
 
 def test_the_script_offers_fetch_notify_and_busy():

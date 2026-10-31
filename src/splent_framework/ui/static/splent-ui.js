@@ -16,6 +16,12 @@
 // was typed and hides it again (aria-pressed), so a long password need not
 // be typed twice to be sure of it.
 //
+// data-submit-on-change on a field sends its form when the field changes
+// (a filter, a colour). data-submit-on-blur on a text field edits a name in
+// place: Enter leaves the field, and leaving it sends the form when the
+// text changed and is not empty. Both send it as its submit button would,
+// so data-confirm and data-busy still apply.
+//
 // SPLENT.fetch(url, options) is fetch with the page's CSRF token on a call
 // to this site that changes something, a plain object as the body sent as
 // JSON, and JSON asked for. SPLENT.json(url, options) answers the body, or
@@ -241,6 +247,26 @@
     }
 
     document.querySelectorAll('input[type="password"][data-reveal]').forEach(addReveal);
+
+    // ── Fields that send their form ─────────────────────────────────────
+
+    document.addEventListener('change', (event) => {
+        const field = event.target.closest?.('[data-submit-on-change]');
+        if (field?.form) field.form.requestSubmit();
+    });
+
+    document.addEventListener('keydown', (event) => {
+        const field = event.target.closest?.('[data-submit-on-blur]');
+        if (!field || event.key !== 'Enter') return;
+        event.preventDefault();
+        field.blur();
+    });
+
+    document.addEventListener('focusout', (event) => {
+        const field = event.target.closest?.('[data-submit-on-blur]');
+        if (!field?.form) return;
+        if (field.value.trim() && field.value !== field.defaultValue) field.form.requestSubmit();
+    });
 
     // ── Calls to the server ─────────────────────────────────────────────
 
