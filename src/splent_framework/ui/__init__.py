@@ -5,7 +5,8 @@
 # slot, which every shell renders.
 #
 # data-copy="text" or data-copy-target="id" on a button copies to the
-# clipboard and says so. data-confirm asks before a form is sent or a link
+# clipboard and says so. data-reveal on a password field adds a button that
+# shows what was typed. data-confirm asks before a form is sent or a link
 # followed:
 #
 #     <form method="post" data-confirm="{{ _('Delete this key?') }}">
@@ -35,7 +36,9 @@ _SCRIPT = (
     ' data-cancel="{{ _("Cancel") }}"'
     ' data-title="{{ _("Are you sure?") }}"'
     ' data-copied="{{ _("Copied") }}"'
-    ' data-copy-failed="{{ _("Could not copy") }}"></script>'
+    ' data-copy-failed="{{ _("Could not copy") }}"'
+    ' data-reveal-show="{{ _("Show password") }}"'
+    ' data-reveal-hide="{{ _("Hide password") }}"></script>'
 )
 
 

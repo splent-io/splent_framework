@@ -11,6 +11,10 @@
 // on a button copies to the clipboard. The button says so for two seconds
 // (data-copied-label, else "Copied"), in its tooltip when it has one, and a
 // polite live region tells a screen reader.
+//
+// data-reveal on a password field adds a button after it that shows what
+// was typed and hides it again (aria-pressed), so a long password need not
+// be typed twice to be sure of it.
 (function () {
     'use strict';
 
@@ -21,6 +25,8 @@
         title: script?.dataset.title || 'Are you sure?',
         copied: script?.dataset.copied || 'Copied',
         copyFailed: script?.dataset.copyFailed || 'Could not copy',
+        show: script?.dataset.revealShow || 'Show password',
+        hide: script?.dataset.revealHide || 'Hide password',
     };
     const asked = new WeakSet();
 
@@ -195,4 +201,25 @@
             say(button, TEXT.copyFailed);
         }
     });
+
+    // ── Show a password ─────────────────────────────────────────────────
+
+    function addReveal(field) {
+        if (field.dataset.revealReady) return;
+        field.dataset.revealReady = '1';
+        const button = element('button', 'btn btn-link btn-sm px-0 splent-reveal', TEXT.show);
+        button.type = 'button';
+        button.setAttribute('aria-pressed', 'false');
+        if (field.id) button.setAttribute('aria-controls', field.id);
+        button.addEventListener('click', () => {
+            const shown = field.type === 'text';
+            field.type = shown ? 'password' : 'text';
+            button.textContent = shown ? TEXT.show : TEXT.hide;
+            button.setAttribute('aria-pressed', String(!shown));
+        });
+        // Right after the field, so a feedback after it still follows it.
+        field.after(button);
+    }
+
+    document.querySelectorAll('input[type="password"][data-reveal]').forEach(addReveal);
 }());

@@ -85,3 +85,19 @@ def test_the_script_copies_with_the_clipboard_api():
     assert "navigator.clipboard.writeText" in text
     assert "aria-live" in text
     assert "execCommand" not in text
+
+
+def test_the_script_shows_a_password_on_request():
+    # data-reveal: a button after the field turns it to text and back, and
+    # says which it is (aria-pressed), in the page's words.
+    text = SCRIPT.read_text()
+    assert 'input[type="password"][data-reveal]' in text
+    assert "aria-pressed" in text
+    assert "field.after(button)" in text
+
+
+def test_the_reveal_words_come_from_the_page(app):
+    with app.test_request_context("/"):
+        tag = str(ui_script())
+    assert 'data-reveal-show="Show password"' in tag
+    assert 'data-reveal-hide="Hide password"' in tag
