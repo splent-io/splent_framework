@@ -128,8 +128,13 @@ class FeatureStorage:
         """The address of a public file."""
         from flask import url_for
 
+        from flask import has_request_context
+
         relative = "/".join(str(p).strip("/") for p in parts if str(p).strip("/"))
         _inside(self.public_dir, relative)
+        if not has_request_context():
+            # A command or a task: the path the rule answers, from the root.
+            return f"/files/{self.feature}/{relative}"
         return url_for(f"{BLUEPRINT}.serve", feature=self.feature, filename=relative)
 
     @contextmanager

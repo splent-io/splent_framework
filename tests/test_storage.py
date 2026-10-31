@@ -64,6 +64,8 @@ def test_public_files_are_served_and_private_ones_are_not(app):
     client = app.test_client()
     with app.test_request_context():
         assert feature_storage("media").url("logo.png") == "/files/media/logo.png"
+    with app.app_context():  # a command or a task: no request to ask
+        assert feature_storage("media").url("a", "b.zip") == "/files/media/a/b.zip"
 
     served = client.get("/files/media/logo.png")
     assert served.status_code == 200 and served.data == b"png"
