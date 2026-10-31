@@ -27,6 +27,7 @@ DOCUMENTED_SEQUENCE = [
     "csrf_prepare",
     "features",
     "ui",
+    "storage",
     "sessions",
     "session_cookies",
     "operator_settings",
