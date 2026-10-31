@@ -160,6 +160,20 @@ def get_admin_groups() -> dict[str, list[AdminResource]]:
     return groups
 
 
+#: The class attribute a model a feature keeps for itself sets, so the admin
+#: feature's generic screens leave it out: tokens, counters, a cache, an
+#: upload in progress, or rows another screen of the feature manages::
+#:
+#:     class ApiToken(db.Model):
+#:         __admin_internal__ = True
+INTERNAL = "__admin_internal__"
+
+
+def is_internal(model) -> bool:
+    """Whether ``model`` is one its feature keeps for itself (INTERNAL)."""
+    return bool(getattr(model, INTERNAL, False))
+
+
 def clear_admin_resources() -> None:
     """Remove all registered resources. Intended for test teardown."""
     _resources.clear()

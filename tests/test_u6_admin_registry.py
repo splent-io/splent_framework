@@ -144,3 +144,17 @@ class TestLookupByModel:
 
         assert get_admin_resource("event_page").scope == {"collection": "event"}
         assert get_admin_resource("info_page").scope == {"collection": "info"}
+
+
+def test_a_model_its_feature_keeps_for_itself_is_internal():
+    from splent_framework.admin import INTERNAL, is_internal
+
+    class Token:
+        __admin_internal__ = True
+
+    class Post:
+        pass
+
+    assert INTERNAL == "__admin_internal__"
+    assert is_internal(Token)
+    assert not is_internal(Post)
