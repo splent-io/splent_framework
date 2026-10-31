@@ -121,6 +121,7 @@ class FeatureManager:
         # to protected files, or answer a search with another product's
         # material, rather than merely leak UI.
         from splent_framework.assets.asset_registry import clear_assets
+        from splent_framework.managers.csp import clear_asked
         from splent_framework.nav.menu_registry import clear_menus
         from splent_framework.nav.nav_registry import clear_nav_items
         from splent_framework.services.file_access import (
@@ -138,6 +139,7 @@ class FeatureManager:
         clear_file_access_resolvers()
         clear_search_sources()
         clear_storage_moves()
+        clear_asked()
 
         splent_app = self._require_splent_app()
         product_dir = os.path.join(PathUtils.get_working_dir(), splent_app)

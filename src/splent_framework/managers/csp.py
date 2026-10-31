@@ -24,6 +24,14 @@ build carries into ``assets/meta/manifest.json``::
     "csp": {"script-src": ["'wasm-unsafe-eval'"],
             "connect-src": ["https://models.example.org"]}
 
+A feature without a frontend build, or one whose host the deployment
+configures (an analytics server), asks from its code instead, with
+:func:`ask`, and notes itself drawn (``mark_painted``) where its markup goes
+into another feature's page::
+
+    csp.ask("turnstile", {"script-src": ["https://challenges.example.com"],
+                          "frame-src": ["https://challenges.example.com"]})
+
 and the product approves, in its pyproject.toml, one line per directive::
 
     [tool.splent.csp]
@@ -61,6 +69,12 @@ import logging
 from flask import current_app
 
 logger = logging.getLogger(__name__)
+
+#: What features ask for from their code (ask()), by blueprint name: a
+#: {directive: [sources]}, or a function of the app that answers one.
+_ASKED_IN_CODE: dict[str, list] = {}
+#: The features whose unapproved requests were logged already.
+_WARNED: set[str] = set()
 
 #: Where the product's [tool.splent.csp] lands, by feature blueprint name.
 APPROVED_CONFIG = "SPLENT_CSP_APPROVED"
@@ -169,6 +183,69 @@ def requested(manifest: dict | None) -> dict[str, list[str]]:
     return asked
 
 
+def ask(feature: str, sources) -> None:
+    """What FEATURE asks for, from its code, as splent.csp would say it.
+
+    For a feature with no frontend build to carry splent.csp (a captcha
+    provider's script and frame host), or a source the deployment chooses
+    (``sources`` a function of the app, read for each response). The
+    product approves it in [tool.splent.csp] like any other request, and
+    the page gets it when it draws the feature.
+    """
+    name = feature.removeprefix("splent_feature_")
+    _ASKED_IN_CODE.setdefault(name, []).append(sources)
+
+
+def clear_asked() -> None:
+    """Forget what features asked for in code (a new boot asks again)."""
+    _ASKED_IN_CODE.clear()
+    _WARNED.clear()
+
+
+def asked_by(feature: str, app) -> dict[str, list[str]]:
+    """Everything FEATURE asks for: its build's splent.csp and its code's."""
+    from splent_framework.assets.feature_assets import manifest_of
+
+    merged = requested(manifest_of(feature, app))
+    for entry in _ASKED_IN_CODE.get(feature, ()):
+        try:
+            found = entry(app) if callable(entry) else entry
+        except Exception:  # a broken request must not break the page
+            logger.exception("%s's CSP request failed", feature)
+            continue
+        for directive, sources in requested({"csp": found}).items():
+            kept = merged.setdefault(directive, [])
+            kept.extend(source for source in sources if source not in kept)
+    return merged
+
+
+def _warn_unapproved(feature: str, asked: dict, approved: dict) -> None:
+    """Say once, in the log, what FEATURE asks for and the product does not
+    approve, with the line that would."""
+    if feature in _WARNED:
+        return
+    missing = [
+        f"{directive} {source}"
+        for directive, sources in asked.items()
+        for source in sources
+        if source not in (approved.get(directive) or [])
+        and forbidden(directive, source) is None
+    ]
+    if not missing:
+        return
+    _WARNED.add(feature)
+    lines = ", ".join(f'"{line}"' for line in missing)
+    logger.warning(
+        "%s asks the Content-Security-Policy for %s, which the product does "
+        "not approve, so the page refuses it. To allow it, add to "
+        "[tool.splent.csp] of the product's pyproject.toml: %s = [%s]",
+        feature,
+        "; ".join(missing),
+        feature,
+        lines,
+    )
+
+
 def granted(asked: dict, approved: dict) -> dict[str, list[str]]:
     """The sources both asked for and approved, never a forbidden one."""
     found = {}
@@ -209,18 +286,16 @@ def mode(app) -> str:
 
 def compose(nonce: str, features, app=None) -> str:
     """The policy of a response that drew FEATURES (blueprint names)."""
-    from splent_framework.assets.feature_assets import manifest_of
-
     app = app or current_app
     approvals = app.config.get(APPROVED_CONFIG) or {}
     directives = {name: list(sources) for name, sources in BASE}
     for feature in features:
-        approved = approvals.get(feature)
+        asked = asked_by(feature, app)
+        approved = approvals.get(feature) or {}
+        _warn_unapproved(feature, asked, approved)
         if not approved:
             continue
-        for directive, sources in granted(
-            requested(manifest_of(feature, app)), approved
-        ).items():
+        for directive, sources in granted(asked, approved).items():
             # A directive the base leaves out falls back to default-src, so
             # it starts from there: frame-src https://x alone would also
             # refuse the product's own frames.

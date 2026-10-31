@@ -10,6 +10,8 @@ Covers:
 - a view's own policy, an explicit SPLENT_CONTENT_SECURITY_POLICY, assets
   and SPLENT_CSP=off
 - [tool.splent.csp] read at boot
+- what a feature asks for from its code (csp.ask), fixed or read from the
+  app, and the log line that names what the product does not approve
 """
 
 import json
@@ -33,8 +35,10 @@ REPORTED = "Content-Security-Policy-Report-Only"
 def _clean():
     feature_assets._cache.clear()
     template_hooks.clear_hooks()
+    csp.clear_asked()
     yield
     template_hooks.clear_hooks()
+    csp.clear_asked()
 
 
 def _feature(tmp_path, name, asked):
@@ -303,3 +307,55 @@ def test_a_product_table_with_a_forbidden_source_stops_the_boot(tmp_path):
     )
     with pytest.raises(FeatureError, match="undoes what the policy is for"):
         FeatureManager(Flask(__name__))._apply_csp_approvals(str(product))
+
+
+def _drawn(app, feature, path):
+    @app.route(path)
+    def drawn():
+        feature_assets.mark_painted(feature)
+        return "<html></html>"
+
+
+def test_a_feature_without_a_build_asks_from_its_code(app):
+    csp.ask("splent_feature_captcha_x", {"frame-src": ["https://cx.example.com"]})
+    app.config[csp.APPROVED_CONFIG]["captcha_x"] = {
+        "frame-src": ["https://cx.example.com"]
+    }
+    _drawn(app, "captcha_x", "/form")
+    assert policy(app, "/form")["frame-src"] == ["'self'", "https://cx.example.com"]
+    # A page that does not draw it does not get it.
+    assert "frame-src" not in policy(app, "/plain")
+
+
+def test_a_request_read_from_the_app(app):
+    csp.ask(
+        "stats",
+        lambda application: {"connect-src": [application.config["STATS_HOST"]]},
+    )
+    app.config["STATS_HOST"] = "https://stats.example.org"
+    app.config[csp.APPROVED_CONFIG]["stats"] = {
+        "connect-src": ["https://stats.example.org"]
+    }
+    _drawn(app, "stats", "/counted")
+    assert "https://stats.example.org" in policy(app, "/counted")["connect-src"]
+
+
+def test_what_the_product_does_not_approve_is_named_once_in_the_log(app, caplog):
+    csp.ask("captcha_y", {"script-src": ["https://cy.example.com"]})
+    _drawn(app, "captcha_y", "/form-y")
+    client = app.test_client()
+    assert client.get("/form-y").status_code == 200
+    client.get("/form-y")
+    found = policy(app, "/form-y")
+    assert "https://cy.example.com" not in found["script-src"]
+    lines = [
+        r.getMessage() for r in caplog.records if "captcha_y asks" in r.getMessage()
+    ]
+    assert len(lines) == 1
+    assert 'captcha_y = ["script-src https://cy.example.com"]' in lines[0]
+
+
+def test_a_new_boot_forgets_what_was_asked(app):
+    csp.ask("gone", {"img-src": ["https://img.example.com"]})
+    csp.clear_asked()
+    assert csp.asked_by("gone", app) == {}
