@@ -127,6 +127,7 @@ class FeatureManager:
             clear_file_access_resolvers,
         )
         from splent_framework.search.search_registry import clear_search_sources
+        from splent_framework.storage import clear_storage_moves
         from splent_framework.settings.settings_schema import clear_settings_schemas
 
         clear_nav_items()
@@ -136,6 +137,7 @@ class FeatureManager:
         params_runtime.clear()
         clear_file_access_resolvers()
         clear_search_sources()
+        clear_storage_moves()
 
         splent_app = self._require_splent_app()
         product_dir = os.path.join(PathUtils.get_working_dir(), splent_app)

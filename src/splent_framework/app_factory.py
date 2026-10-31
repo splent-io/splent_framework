@@ -41,6 +41,7 @@ from splent_framework.managers.config_manager import resolve_config_name
 from splent_framework.configuration.default_config import operator_settings
 from splent_framework.configuration.layers import ENVIRONMENT, carry_drift
 from splent_framework.keys import init_app as init_keys
+from splent_framework.storage import init_app as init_storage
 from splent_framework.ui import init_app as init_ui
 
 logger = logging.getLogger(__name__)
@@ -109,6 +110,9 @@ _PIPELINE = [
     # After the features, so its script comes first in the layout.scripts
     # slot they fill, on every shell (ui/__init__.py).
     ("ui", lambda app, **kw: init_ui(app)),
+    # After the features, which say in init_feature where their files were:
+    # the route of the public files and `flask storage migrate`.
+    ("storage", lambda app, **kw: init_storage(app)),
     ("sessions", lambda app, **kw: SessionManager(app)),
     # The session cookie is written by the interface the session feature
     # installed, after every after-request hook, so it is wrapped here.
