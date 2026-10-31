@@ -75,3 +75,24 @@ def test_a_feature_that_serves_it_itself_keeps_it(app):
     assert (
         app.test_client().get("/sitemap.xml").get_data(as_text=True) == "courses' own"
     )
+
+
+def test_past_the_most_a_sitemap_holds_the_rest_is_left_out_once(
+    app, monkeypatch, caplog
+):
+    from splent_framework import sitemap
+
+    monkeypatch.setattr(sitemap, "MOST_URLS", 2)
+    register_sitemap(
+        app,
+        "a",
+        lambda: [("https://a/1", None), ("https://a/2", None), ("https://a/3", None)],
+    )
+    register_sitemap(app, "b", lambda: [("https://b/1", None)])
+    init_app(app)
+
+    body = app.test_client().get("/sitemap.xml").get_data(as_text=True)
+
+    assert body.count("<url>") == 2
+    assert "https://b/1" not in body
+    assert len([r for r in caplog.records if "the most one may" in r.getMessage()]) == 1

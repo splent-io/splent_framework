@@ -8,15 +8,16 @@ courses' by its endpoint. A feature says what it has to show::
         register_sitemap(app, "courses", public_entries)
 
     def public_entries():
-        yield url_for("courses.index", _external=True), None
+        yield external_url_for("courses.index"), None
         for page in visible_pages():
-            yield url_for("courses.page", slug=page.slug, _external=True), page.updated_at
+            yield external_url_for("courses.page", slug=page.slug), page.updated_at
 
 and the framework answers /sitemap.xml (the sitemaps.org protocol) with the
 entries of every feature, and /sitemap/<name>.xml with one feature's.
 ``has_sitemap()`` says whether there is anything to point robots.txt at.
 
-An entry is ``(loc, lastmod)``: the absolute address, and when it last
+An entry is ``(loc, lastmod)``: the absolute address (external_url_for, the
+site's own address whatever Host the request came with), and when it last
 changed (a date, a datetime, read as UTC when it has no zone, or None).
 Entries are the anonymous visitor's view whoever asks: a sitemap is cached
 by crawlers for days and must never name an address that answers 404. A
@@ -74,18 +75,15 @@ def render_sitemap(names: list[str] | None = None) -> Response:
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
     ]
     count = 0
+    full = False
     for name in chosen:
         entries = providers.get(name)
-        if entries is None:
+        if entries is None or full:
             continue
         try:
             for loc, lastmod in entries():
                 if count >= MOST_URLS:
-                    logger.warning(
-                        "The sitemap holds %s addresses, the most one may; the "
-                        "rest are left out.",
-                        MOST_URLS,
-                    )
+                    full = True
                     break
                 lines.append(f"  <url><loc>{escape(loc)}</loc>")
                 stamp = _lastmod(lastmod)
@@ -95,6 +93,11 @@ def render_sitemap(names: list[str] | None = None) -> Response:
                 count += 1
         except Exception:  # noqa: BLE001 - one provider never takes the rest
             logger.exception("The sitemap entries of %s could not be read", name)
+    if full:
+        logger.warning(
+            "The sitemap holds %s addresses, the most one may; the rest are left out.",
+            MOST_URLS,
+        )
     lines.append("</urlset>")
     return Response("\n".join(lines) + "\n", mimetype="application/xml")
 
