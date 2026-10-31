@@ -139,3 +139,22 @@ def test_accel_branch_still_rejects_paths_outside_base_dir(app, storage):
         send_protected_file(
             os.path.join(str(storage), "..", "secret.txt"), str(storage)
         )
+
+
+def test_accel_maps_a_file_of_the_storage_from_its_root(app, tmp_path, monkeypatch):
+    """Every feature's private folder is under one internal location, the
+    storage's root, so the redirect names the feature's folder too."""
+    from splent_framework.services.file_access import send_protected_file
+
+    storage = tmp_path / "storage"
+    private = storage / "careers" / "private"
+    private.mkdir(parents=True)
+    (private / "cv.pdf").write_bytes(b"%PDF")
+    monkeypatch.setenv("SPLENT_STORAGE_DIR", str(storage))
+    app.config["PROTECTED_FILES_ACCEL_PREFIX"] = "/_protected"
+    with app.test_request_context():
+        response = send_protected_file(
+            str(private / "cv.pdf"), str(private), mimetype="application/pdf"
+        )
+
+    assert response.headers["X-Accel-Redirect"] == "/_protected/careers/private/cv.pdf"

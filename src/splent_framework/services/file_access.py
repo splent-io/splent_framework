@@ -125,7 +125,9 @@ def send_protected_file(
     transports bytes. With PROTECTED_FILES_ACCEL_PREFIX configured (e.g.
     "/_protected") it delegates the transfer to the front nginx via
     X-Accel-Redirect against an internal location that maps that prefix to
-    ``base_dir``; otherwise Flask streams the file itself.
+    the product's storage (splent_framework.storage) for a file in it, every
+    feature's private folder under one location, and to ``base_dir`` for
+    one outside it; otherwise Flask streams the file itself.
     """
     abs_path = os.path.realpath(abs_path)
     base_dir = os.path.realpath(base_dir)
@@ -137,7 +139,7 @@ def send_protected_file(
     content_type, disposition = safe_content_type(mimetype)
     accel_prefix = current_app.config.get("PROTECTED_FILES_ACCEL_PREFIX", "")
     if accel_prefix:
-        rel = os.path.relpath(abs_path, base_dir)
+        rel = os.path.relpath(abs_path, _accel_root(abs_path, base_dir))
         response = current_app.response_class(status=200)
         # nginx percent-decodes this value, so the path must be quoted.
         response.headers["X-Accel-Redirect"] = (
@@ -160,3 +162,15 @@ def send_protected_file(
     # Protected bytes must not be stored by any intermediary.
     response.headers["Cache-Control"] = "private, no-store"
     return response
+
+
+def _accel_root(abs_path: str, base_dir: str) -> str:
+    """What the internal location maps to: the storage when the file is in
+    it, else ``base_dir``."""
+    from splent_framework.storage import storage_root
+
+    try:
+        root = os.path.realpath(storage_root())
+    except RuntimeError:
+        return base_dir
+    return root if abs_path.startswith(root + os.sep) else base_dir
