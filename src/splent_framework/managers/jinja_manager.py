@@ -3,6 +3,7 @@ from splent_framework.assets.asset_registry import get_assets, render_assets
 from splent_framework.assets.feature_assets import feature_script, feature_style
 from splent_framework.context.context_manager import build_jinja_context
 from splent_framework.dates import format_date, format_datetime, time_tag
+from splent_framework.sizes import format_size
 from splent_framework.decorators.decorators import has_role
 from splent_framework.hooks.template_hooks import (
     get_template_hooks,
@@ -111,6 +112,9 @@ class JinjaManager:
         self.app.jinja_env.filters["date"] = format_date
         self.app.jinja_env.filters["datetime"] = format_datetime
         self.app.jinja_env.filters["time_tag"] = time_tag
+        # A size in bytes as words, the upload zone's way: {{ n | filesize }}
+        # gives "1.5 MB". See sizes/__init__.py.
+        self.app.jinja_env.filters["filesize"] = format_size
 
     def _has_endpoint(self, name: str) -> bool:
         return name in self.app.view_functions
