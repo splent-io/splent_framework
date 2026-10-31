@@ -3,6 +3,7 @@ from splent_framework.assets.asset_registry import get_assets, render_assets
 from splent_framework.assets.feature_assets import feature_script, feature_style
 from splent_framework.context.context_manager import build_jinja_context
 from splent_framework.dates import format_date, format_datetime, time_tag
+from splent_framework.empty import empty_state
 from splent_framework.sizes import format_size
 from splent_framework.decorators.decorators import has_role
 from splent_framework.hooks.template_hooks import (
@@ -94,6 +95,10 @@ class JinjaManager:
         # An icon of the set a shell registered, drawn as inline SVG:
         # {{ icon("download") }}. See icons/__init__.py.
         self.app.jinja_env.globals["icon"] = icon
+        # What a page or a list says when it has nothing to show, one way
+        # for every feature: {{ empty_state(title, text, icon, action) }}.
+        # See empty/__init__.py.
+        self.app.jinja_env.globals["empty_state"] = empty_state
 
     def _register_filters(self):
         # HTML a feature stored, cut down to the rich text allowlist:
