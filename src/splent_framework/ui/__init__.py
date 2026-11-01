@@ -45,7 +45,7 @@ _SCRIPT = (
     ' data-reveal-hide="{{ _("Hide password") }}"'
     ' data-failed="{{ _("Something went wrong. Try again.") }}"'
     ' data-close="{{ _("Close") }}"'
-    ' data-csrf="{{ csrf_token() if csrf_token is defined else \'\' }}"></script>'
+    " data-csrf=\"{{ csrf_token() if csrf_token is defined else '' }}\"></script>"
 )
 
 
