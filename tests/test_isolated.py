@@ -1,5 +1,6 @@
 """Heavy work in a process of its own (splent_framework.tasks.isolated)."""
 
+import sys
 import time
 
 import pytest
@@ -24,6 +25,7 @@ def test_past_its_time_it_is_killed():
     assert time.monotonic() - start < 15
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="macOS does not enforce RLIMIT_AS")
 def test_past_its_memory_it_stops_without_taking_the_caller():
     with pytest.raises(IsolatedMemoryError):
         run_isolated(isolated_work.eat_memory, 2000, timeout=60, memory_mb=300)
