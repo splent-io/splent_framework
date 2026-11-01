@@ -118,6 +118,8 @@ _user_items: dict = {}
 # both menus. Kept apart from the entries so they survive the entry being
 # registered again, or after them.
 _extra_matches: dict = {}
+# The features that registered an entry in either menu, for menu_slot().
+_owners: set = set()
 
 
 def _default_sections() -> dict:
@@ -221,6 +223,7 @@ def register_menu_item(
     _items[key] = _item(
         key, label, endpoint, href, icon, section, order, roles, badge, match, external
     )
+    _owners.add(_calling_feature())
 
 
 def register_user_menu_item(
@@ -246,6 +249,33 @@ def register_user_menu_item(
     _user_items[key] = _item(
         key, label, endpoint, href, icon, section, order, roles, badge, match, external
     )
+    _owners.add(_calling_feature())
+
+
+def _calling_feature() -> str:
+    """The feature whose code registers an entry, else the caller's package."""
+    from splent_framework.refinement.registry import (
+        calling_module,
+        get_registry,
+        module_owner,
+    )
+
+    caller = calling_module()
+    return get_registry().feature_of_module(caller) or module_owner(caller)
+
+
+def menu_slot(name: str):
+    """The callbacks of the slot ``name`` whose features register no menu
+    entry, for a shell that draws the registry and the menu slots.
+
+    A feature that registers its entries and still fills its slot would show
+    each one twice, so only the features that fill the slot alone are drawn:
+    one written before the registry, or one that adds a link through the
+    slot as the tutorials do.
+    """
+    from splent_framework.hooks.template_hooks import get_template_hooks
+
+    return get_template_hooks(name, skip_owners=frozenset(_owners))
 
 
 def register_menu_match(key: str, match) -> None:
@@ -350,6 +380,7 @@ def clear_menus() -> None:
     _items.clear()
     _user_items.clear()
     _extra_matches.clear()
+    _owners.clear()
     _sections.clear()
     _sections.update(_default_sections())
     _warned_sections.clear()

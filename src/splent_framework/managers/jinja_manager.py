@@ -21,6 +21,7 @@ from splent_framework.params.runtime import param
 from splent_framework.nav.menu_registry import (
     menu,
     menu_sections,
+    menu_slot,
     user_menu,
     user_menu_sections,
 )
@@ -90,6 +91,10 @@ class JinjaManager:
         self.app.jinja_env.globals["menu_sections"] = menu_sections
         self.app.jinja_env.globals["user_menu"] = user_menu
         self.app.jinja_env.globals["user_menu_sections"] = user_menu_sections
+        # The callbacks of a menu slot whose features register no entry, so
+        # a shell that draws the registry still draws a link a feature adds
+        # only through the slot, and no entry twice.
+        self.app.jinja_env.globals["menu_slot"] = menu_slot
         # The layout a page extends, by shell rather than by file name:
         # {% extends shell('app') %}. See layout/shells.py.
         self.app.jinja_env.globals["shell"] = shell

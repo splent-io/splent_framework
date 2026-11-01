@@ -19,6 +19,7 @@ Covers:
   section without a heading
 - the product's [tool.splent.layout.menu]: hide, order, unknown keys
 - the user menu, and the Jinja globals that expose all of it
+- menu_slot: the callbacks of a menu slot whose features register no entry
 """
 
 import logging
@@ -47,6 +48,7 @@ from splent_framework.nav.menu_registry import (
     layout_menu,
     menu,
     menu_sections,
+    menu_slot,
     parse_layout_menu,
     register_menu_item,
     register_menu_match,
@@ -1099,6 +1101,7 @@ class TestJinja:
         for name, func in {
             "menu": menu,
             "menu_sections": menu_sections,
+            "menu_slot": menu_slot,
             "user_menu": user_menu,
             "user_menu_sections": user_menu_sections,
         }.items():
@@ -1123,3 +1126,58 @@ class TestJinja:
         with serving(app, "/explore", account="user"):
             html = render_template_string(source)
         assert html == "[Menu]<a href='/explore' aria-current='page'>Explore (2)</a>"
+
+
+class TestMenuSlot:
+    """A shell that draws the registry draws a menu slot through menu_slot:
+    the features that fill the slot alone show, those with entries do not
+    show twice."""
+
+    @pytest.fixture(autouse=True)
+    def _hooks(self):
+        from splent_framework.hooks.template_hooks import clear_hooks
+
+        clear_hooks()
+        yield
+        clear_hooks()
+
+    @staticmethod
+    def _hook(feature, html):
+        def draw():
+            return html
+
+        draw.__module__ = f"splent_io.{feature}.hooks"
+        return draw
+
+    def test_only_the_features_without_entries_are_drawn(self, monkeypatch):
+        from splent_framework.hooks.template_hooks import register_template_hook
+
+        slot = "layout.sidebar.authenticated.items"
+        register_template_hook(slot, self._hook("splent_feature_profile", "profile"))
+        register_template_hook(slot, self._hook("splent_feature_notes", "notes"))
+        monkeypatch.setattr(
+            menu_registry, "_calling_feature", lambda: "splent_feature_profile"
+        )
+        register_user_menu_item("profile", "Profile", endpoint="profile.edit")
+
+        assert [hook() for hook in menu_slot(slot)] == ["notes"]
+
+    def test_clear_menus_forgets_who_registered(self, monkeypatch):
+        from splent_framework.hooks.template_hooks import register_template_hook
+
+        slot = "layout.authenticated_sidebar"
+        register_template_hook(slot, self._hook("splent_feature_notes", "notes"))
+        monkeypatch.setattr(
+            menu_registry, "_calling_feature", lambda: "splent_feature_notes"
+        )
+        register_menu_item("notes", "Notes", endpoint="notes.index")
+        assert menu_slot(slot) == []
+
+        clear_menus()
+
+        assert [hook() for hook in menu_slot(slot)] == ["notes"]
+
+    def test_an_entry_belongs_to_the_feature_that_registers_it(self):
+        register_menu_item("explore", "Explore", endpoint="explore.index")
+
+        assert menu_registry._owners == {"tests"}

@@ -159,15 +159,19 @@ class _Trusted:
         return f"<hook {self.func!r}>"
 
 
-def get_template_hooks(name: str) -> list:
+def get_template_hooks(name: str, skip_owners=frozenset()) -> list:
     """Callbacks for a slot, ordered by their registration `order`, each
-    answering its HTML as Markup (_Trusted).
+    answering its HTML as Markup (_Trusted). Those of the features in
+    ``skip_owners`` are left out.
 
     In a request, the features that own them count as drawn in the page,
     for its Content-Security-Policy (managers/csp.py): the template calls
     every callback it gets.
     """
-    entries = sorted(_hooks.get(name, []), key=_sort_key)
+    entries = sorted(
+        (entry for entry in _hooks.get(name, []) if entry.owner not in skip_owners),
+        key=_sort_key,
+    )
     for entry in entries:
         _painted(entry)
     return [_Trusted(entry[1]) for entry in entries]
