@@ -167,6 +167,74 @@ class FeatureLoadOrderResolver:
                 pairs.append((m.group(1), m.group(2)))
         return pairs
 
+    def dependencies(
+        self,
+        features_raw: list[str],
+        uvl_path: str | None,
+        *,
+        refines: Mapping[str, str] | None = None,
+    ) -> dict[str, list[str]]:
+        """The entries each entry of *features_raw* must come after.
+
+        The same edges :meth:`resolve` orders by (UVL ``A => B`` and
+        refinements), keyed by raw entry and limited to the active features.
+        Two entries with no path between them can start at the same time.
+        """
+        package_map: dict[str, str] = {}
+        constraints: list[tuple[str, str]] = []
+        if uvl_path and os.path.isfile(uvl_path):
+            uvl_text = Path(uvl_path).read_text(encoding="utf-8", errors="replace")
+            package_map = self._parse_package_map(uvl_text)
+            constraints = self._parse_constraints(uvl_text)
+        entry_of = {self._parser.parse(e).name: e for e in features_raw}
+        pkg_to_index = {pkg: i for i, pkg in enumerate(entry_of)}
+        graph, _ = self._edges(pkg_to_index, package_map, constraints, refines)
+        result: dict[str, list[str]] = {e: [] for e in features_raw}
+        for required, dependents in graph.items():
+            for dependent in dependents:
+                result[entry_of[dependent]].append(entry_of[required])
+        return result
+
+    @staticmethod
+    def _edges(
+        pkg_to_index: Mapping[str, int],
+        package_map: Mapping[str, str],
+        constraints: list[tuple[str, str]],
+        refines: Mapping[str, str] | None,
+    ) -> tuple[dict[str, list[str]], list[tuple[str, str]]]:
+        """``graph[B] = [A, ...]``: A loads after B. Also the refinement pairs.
+
+        Only edges whose two ends are active count.
+        """
+        graph: dict[str, list[str]] = {pkg: [] for pkg in pkg_to_index}
+        for requirer_short, required_short in constraints:
+            requirer_pkg = package_map.get(requirer_short)
+            required_pkg = package_map.get(required_short)
+            if requirer_pkg not in pkg_to_index or required_pkg not in pkg_to_index:
+                continue
+            graph[required_pkg].append(requirer_pkg)
+            logger.debug(
+                "Ordering constraint: %s must load before %s",
+                required_pkg,
+                requirer_pkg,
+            )
+
+        # A refiner loads after the feature it refines.
+        refinement_edges: list[tuple[str, str]] = []
+        for refiner_pkg, base_pkg in (refines or {}).items():
+            if refiner_pkg not in pkg_to_index or base_pkg not in pkg_to_index:
+                continue
+            if refiner_pkg == base_pkg:
+                continue
+            graph[base_pkg].append(refiner_pkg)
+            refinement_edges.append((refiner_pkg, base_pkg))
+            logger.debug(
+                "%s must load before %s, which refines it",
+                base_pkg,
+                refiner_pkg,
+            )
+        return graph, refinement_edges
+
     # ------------------------------------------------------------------
     # Topological sort — Kahn's algorithm (stable)
     # ------------------------------------------------------------------
@@ -212,45 +280,14 @@ class FeatureLoadOrderResolver:
         # Build reverse lookup: package_name → UVL short name (for error messages)
         pkg_to_short: dict[str, str] = {v: k for k, v in package_map.items()}
 
-        # Initialise graph and in-degree counters.
+        graph, refinement_edges = self._edges(
+            pkg_to_index, package_map, constraints, refines
+        )
         in_degree: dict[str, int] = {pkg: 0 for pkg in pkg_to_index}
-        # graph[B] = [A, ...] means "A depends on B → B must load before A"
-        graph: dict[str, list[str]] = {pkg: [] for pkg in pkg_to_index}
-
-        active_constraints = 0
-        for requirer_short, required_short in constraints:
-            requirer_pkg = package_map.get(requirer_short)
-            required_pkg = package_map.get(required_short)
-
-            # Skip constraints that reference features not in the active set.
-            if requirer_pkg not in pkg_to_index or required_pkg not in pkg_to_index:
-                continue
-
-            graph[required_pkg].append(requirer_pkg)
-            in_degree[requirer_pkg] += 1
-            active_constraints += 1
-            logger.debug(
-                "Ordering constraint: %s must load before %s",
-                required_pkg,
-                requirer_pkg,
-            )
-
-        # A refiner loads after the feature it refines.
-        refinement_edges: list[tuple[str, str]] = []
-        for refiner_pkg, base_pkg in (refines or {}).items():
-            if refiner_pkg not in pkg_to_index or base_pkg not in pkg_to_index:
-                continue
-            if refiner_pkg == base_pkg:
-                continue
-            graph[base_pkg].append(refiner_pkg)
-            in_degree[refiner_pkg] += 1
-            active_constraints += 1
-            refinement_edges.append((refiner_pkg, base_pkg))
-            logger.debug(
-                "%s must load before %s, which refines it",
-                base_pkg,
-                refiner_pkg,
-            )
+        for dependents in graph.values():
+            for dependent in dependents:
+                in_degree[dependent] += 1
+        active_constraints = sum(len(d) for d in graph.values())
 
         if active_constraints == 0:
             return features_raw  # No applicable constraints — keep original order.

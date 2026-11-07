@@ -277,3 +277,47 @@ class TestStableOrdering:
         assert result.index(pkg("mail")) < result.index(pkg("reset"))
         # public and auth keep their relative order (public before auth in input)
         assert result.index(pkg("public")) < result.index(pkg("auth"))
+
+
+# ---------------------------------------------------------------------------
+# dependencies(): the edges, for callers that start independent features at once
+# ---------------------------------------------------------------------------
+
+
+class TestDependencies:
+    def test_each_entry_lists_what_it_must_come_after(self, tmp_path):
+        uvl = write_uvl(tmp_path, SAMPLE_UVL)
+        entries = [
+            "splent-io/splent_feature_profile@v1.0.0",
+            "splent-io/splent_feature_auth@v1.0.0",
+            "splent-io/splent_feature_mail",
+            "splent-io/splent_feature_reset",
+            "splent-io/splent_feature_public",
+        ]
+        deps = RESOLVER.dependencies(entries, uvl)
+        assert deps == {
+            "splent-io/splent_feature_profile@v1.0.0": [
+                "splent-io/splent_feature_auth@v1.0.0"
+            ],
+            "splent-io/splent_feature_auth@v1.0.0": [],
+            "splent-io/splent_feature_mail": [],
+            "splent-io/splent_feature_reset": ["splent-io/splent_feature_mail"],
+            "splent-io/splent_feature_public": [],
+        }
+
+    def test_refinements_are_edges_too(self):
+        entries = ["splent_feature_notes_tags", "splent_feature_notes"]
+        deps = RESOLVER.dependencies(
+            entries,
+            None,
+            refines={"splent_feature_notes_tags": "splent_feature_notes"},
+        )
+        assert deps["splent_feature_notes_tags"] == ["splent_feature_notes"]
+        assert deps["splent_feature_notes"] == []
+
+    def test_without_a_uvl_nothing_depends_on_anything(self, tmp_path):
+        entries = ["splent_feature_auth", "splent_feature_profile"]
+        assert RESOLVER.dependencies(entries, str(tmp_path / "missing.uvl")) == {
+            "splent_feature_auth": [],
+            "splent_feature_profile": [],
+        }
