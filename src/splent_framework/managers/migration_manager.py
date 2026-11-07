@@ -41,11 +41,31 @@ def alembic_version_table(feature_name: str) -> str:
     return f"alembic_{feature_name}"
 
 
+_TRACKING_TABLE = text(
+    f"""
+    CREATE TABLE IF NOT EXISTS `{SPLENT_MIGRATIONS_TABLE}` (
+        `feature`        VARCHAR(255) NOT NULL,
+        `last_migration` VARCHAR(255) DEFAULT NULL,
+        PRIMARY KEY (`feature`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """
+)
+
+
+def ensure_tracking_table(conn) -> None:
+    """Create splent_migrations through CONN if it does not exist yet.
+
+    Whatever reads or writes the table calls this first, so building the app
+    does not need the database: a command that never touches it runs while
+    the database is down, and one that does creates the table on first use.
+    """
+    conn.execute(_TRACKING_TABLE)
+
+
 class MigrationManager:
     """
-    Initialises Flask-Migrate and ensures the splent_migrations tracking table exists.
-
-    Replaces the old MigrateManager — app factories should swap the import:
+    Initialises Flask-Migrate for the app. The splent_migrations tracking
+    table is created by the first read or write of it.
 
         from splent_framework.managers.migration_manager import MigrationManager
         MigrationManager(app)
@@ -55,7 +75,6 @@ class MigrationManager:
         self.app = app
         self.migrate = None
         self._init_flask_migrate()
-        self._ensure_splent_migrations_table()
 
     # ──────────────────────────── initialisation ───────────────────────────
 
@@ -65,26 +84,6 @@ class MigrationManager:
         self.migrate = Migrate(directory=PathUtils.get_migrations_dir())
         db.init_app(self.app)
         self.migrate.init_app(self.app, db)
-
-    def _ensure_splent_migrations_table(self) -> None:
-        """Create splent_migrations if it does not yet exist."""
-        with self.app.app_context():
-            try:
-                with db.engine.begin() as conn:
-                    conn.execute(
-                        text(
-                            f"""
-                            CREATE TABLE IF NOT EXISTS `{SPLENT_MIGRATIONS_TABLE}` (
-                                `feature`        VARCHAR(255) NOT NULL,
-                                `last_migration` VARCHAR(255) DEFAULT NULL,
-                                PRIMARY KEY (`feature`)
-                            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-                            """
-                        )
-                    )
-            except sa_exc.SQLAlchemyError:
-                # DB not available (e.g. container not running) — not fatal
-                pass
 
     # ──────────────────────────── static helpers ───────────────────────────
 
@@ -237,6 +236,7 @@ class MigrationManager:
         """Upsert ``(feature_name, revision)`` in splent_migrations."""
         with app.app_context():
             with db.engine.begin() as conn:
+                ensure_tracking_table(conn)
                 conn.execute(
                     text(
                         f"""
@@ -253,6 +253,7 @@ class MigrationManager:
         """Remove the row for *feature_name* from splent_migrations."""
         with app.app_context():
             with db.engine.begin() as conn:
+                ensure_tracking_table(conn)
                 conn.execute(
                     text(
                         f"DELETE FROM `{SPLENT_MIGRATIONS_TABLE}` WHERE feature = :feature"
@@ -264,7 +265,8 @@ class MigrationManager:
     def get_all_status(app) -> list[tuple[str, str | None]]:
         """Return ``[(feature, last_migration), ...]`` from splent_migrations."""
         with app.app_context():
-            with db.engine.connect() as conn:
+            with db.engine.begin() as conn:
+                ensure_tracking_table(conn)
                 rows = conn.execute(
                     text(
                         f"SELECT feature, last_migration "
