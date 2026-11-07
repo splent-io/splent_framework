@@ -258,8 +258,16 @@ class FeatureStructureValidator:
 class FeatureImporter:
     """Handle all importlib operations for a feature package."""
 
-    def add_to_syspath(self, src_root: str) -> None:
-        """Insert src_root into sys.path so 'import org_safe.feature_name' works."""
+    def add_to_syspath(self, src_root: str, org_dir: str | None = None) -> None:
+        """Insert src_root into sys.path so 'import org_safe.feature_name' works.
+
+        It and its org folder ORG_DIR are listed once (utils.listed_once).
+        """
+        from splent_framework.utils.listed_once import list_once
+
+        list_once(src_root)
+        if org_dir:
+            list_once(org_dir)
         if src_root not in sys.path:
             sys.path.insert(0, src_root)
             logger.debug("Source path added: %s", src_root)
@@ -876,8 +884,8 @@ class FeatureLoader:
         local_error = None
         try:
             feature_dir = self._resolver.resolve(self._features_dir, ref)
-            src_root, _, _ = self._validator.validate(feature_dir, ref)
-            self._importer.add_to_syspath(src_root)
+            src_root, org_dir, _ = self._validator.validate(feature_dir, ref)
+            self._importer.add_to_syspath(src_root, org_dir)
         except FeatureError as e:
             # No usable local directory: the feature must be pip-installed.
             # In a built image every link dangles, so this stays quiet; the

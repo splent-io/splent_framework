@@ -12,6 +12,7 @@ from splent_framework.managers.feature_loader import (
     FeatureRef,
     FeatureStructureValidator,
 )
+from splent_framework.utils.listed_once import list_once
 from splent_framework.utils.path_utils import PathUtils
 from splent_framework.utils.pyproject_reader import PyprojectReader
 
@@ -109,6 +110,8 @@ class NamespaceManager:
             except FeatureError:
                 # Pip-installed, as in a production image.
                 continue
+            list_once(src_root)
+            list_once(os.path.join(src_root, ref.org_safe))
             if src_root not in sys.path:
                 sys.path.insert(0, src_root)
                 logger.debug("Declared feature src added: %s", src_root)
