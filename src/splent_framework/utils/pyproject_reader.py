@@ -67,13 +67,32 @@ def normalize_splent_env(value: str | None) -> str | None:
     return _ENV_ALIASES.get(env, env)
 
 
+def strip_source(entry: str) -> str:
+    """*entry* without the host it comes from, when it names one.
+
+    A reference may name its git host first, as a Go module path does:
+    ``github.com/acme/splent_feature_x@v1.0.0``. The host only says where the
+    CLI fetches the feature from; the application knows the feature by
+    ``acme/splent_feature_x``. Three parts mean the first is a host, which
+    has a dot or a port, or is ``localhost``. Anything else is returned as
+    is, and ``splent check:features`` reports it.
+    """
+    parts = entry.partition("@")[0].split("/")
+    if len(parts) == 3:
+        first = parts[0]
+        if "." in first or ":" in first or first == "localhost":
+            return entry[len(first) + 1 :]
+    return entry
+
+
 def _feature_identity(entry: str) -> tuple[tuple[str, str], str | None]:
     """Return ``((org, name), version)`` for a feature entry.
 
     The org is normalised the way the CLI does it ('-' and '.' become '_'),
-    so "splent-io/x", "splent_io/x" and "x" are the same feature.
+    so "splent-io/x", "splent_io/x" and "x" are the same feature, and a
+    host in front ("github.com/acme/x") is not part of the identity.
     """
-    org, sep, rest = entry.partition("/")
+    org, sep, rest = strip_source(entry).partition("/")
     if not sep:
         org, rest = _DEFAULT_ORG, entry
     name, at, version = rest.partition("@")

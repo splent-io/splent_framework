@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from flask import Blueprint
 
 from splent_framework.configuration import layers
+from splent_framework.utils.pyproject_reader import strip_source
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +73,9 @@ class FeatureEntryParser:
     Accepted formats::
 
         org/name@vX.Y.Z  |  name@vX.Y.Z  |  org/name  |  name
+
+    Each may name the git host first (``github.com/org/name@vX.Y.Z``); the
+    host only tells the CLI where to fetch from and is dropped here.
     """
 
     DEFAULT_ORG = "splent-io"
@@ -81,10 +85,11 @@ class FeatureEntryParser:
 
         Raises FeatureError if the entry has an empty name.
         """
-        if "/" in entry:
-            org, rest = entry.split("/", 1)
+        local = strip_source(entry)
+        if "/" in local:
+            org, rest = local.split("/", 1)
         else:
-            org, rest = self.DEFAULT_ORG, entry
+            org, rest = self.DEFAULT_ORG, local
 
         name, sep, version = rest.partition("@")
         version = version if sep else None
