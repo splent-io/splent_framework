@@ -1,7 +1,7 @@
 import os
-from dotenv import load_dotenv
+from splent_framework.utils.workspace_env import load_workspace_env
 
-load_dotenv()
+load_workspace_env()
 
 
 # Where the application listens, per test type and WORKING_DIR. Inside a SPLENT

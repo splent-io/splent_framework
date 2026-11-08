@@ -28,7 +28,7 @@ import inspect
 import logging
 import os
 
-from dotenv import load_dotenv
+from splent_framework.utils.workspace_env import load_workspace_env
 from locust import HttpUser
 
 logger = logging.getLogger(__name__)
@@ -134,7 +134,7 @@ def _module_name_for(path: str) -> str:
 
 
 def load_locustfiles():
-    load_dotenv()
+    load_workspace_env()
 
     locustfile_paths = discover_locustfiles()
     found_user_classes = []

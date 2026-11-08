@@ -1,10 +1,10 @@
 import os
 import importlib.util
-from dotenv import load_dotenv
+from splent_framework.utils.workspace_env import load_workspace_env
 
 from splent_framework.utils.pyproject_reader import normalize_splent_env
 
-load_dotenv()
+load_workspace_env()
 
 
 def is_splent_dev_mode():

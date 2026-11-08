@@ -6,9 +6,9 @@ from importlib import metadata
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from dotenv import load_dotenv
+from splent_framework.utils.workspace_env import load_workspace_env
 
-load_dotenv()
+load_workspace_env()
 
 
 def uploads_folder_name():

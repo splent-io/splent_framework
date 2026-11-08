@@ -3,8 +3,9 @@
 import importlib
 import sys
 
-import dotenv
 import pytest
+
+from splent_framework.utils import workspace_env
 
 MODULE = "splent_framework.environment.host"
 
@@ -12,7 +13,7 @@ MODULE = "splent_framework.environment.host"
 @pytest.fixture
 def host(monkeypatch):
     """Import host.py fresh, without letting it read the workspace .env."""
-    monkeypatch.setattr(dotenv, "load_dotenv", lambda *a, **k: False)
+    monkeypatch.setattr(workspace_env, "load_workspace_env", lambda: "")
     monkeypatch.delitem(sys.modules, MODULE, raising=False)
     for name in ("WORKING_DIR", "SELENIUM_TARGET_URL", "LOCUST_TARGET_URL"):
         monkeypatch.delenv(name, raising=False)

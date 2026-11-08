@@ -10,8 +10,9 @@ import os
 import sys
 import types
 
-import dotenv
 import pytest
+
+from splent_framework.utils import workspace_env
 
 MODULE = "splent_framework.bootstraps.locustfile_bootstrap"
 HOST_MODULE = "splent_framework.environment.host"
@@ -44,7 +45,7 @@ def env(monkeypatch):
 
     locust.HttpUser = HttpUser
     monkeypatch.setitem(sys.modules, "locust", locust)
-    monkeypatch.setattr(dotenv, "load_dotenv", lambda *a, **k: False)
+    monkeypatch.setattr(workspace_env, "load_workspace_env", lambda: "")
     monkeypatch.delitem(sys.modules, MODULE, raising=False)
     monkeypatch.delitem(sys.modules, HOST_MODULE, raising=False)
     for name in (

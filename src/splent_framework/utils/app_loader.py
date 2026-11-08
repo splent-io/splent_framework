@@ -4,11 +4,15 @@ import shutil
 import sys
 import importlib
 import tempfile
-from dotenv import dotenv_values, find_dotenv, load_dotenv
+from dotenv import dotenv_values
 from flask import Flask
 from splent_framework.utils.path_utils import PathUtils
+from splent_framework.utils.workspace_env import (
+    load_workspace_env,
+    workspace_env_file,
+)
 
-load_dotenv()
+load_workspace_env()
 
 #: The variables that place the files a product keeps, which a test app
 #: takes from its own store (:func:`test_store`): PROTECTED_UPLOADS_DIR for
@@ -28,7 +32,7 @@ _STARTING_ENV = {variable: os.environ.get(variable) for variable in STORE_VARIAB
 
 def _workspace_env() -> dict:
     """The values the workspace .env put in os.environ when this module loaded."""
-    path = find_dotenv()
+    path = workspace_env_file()
     return dotenv_values(path) if path else {}
 
 
