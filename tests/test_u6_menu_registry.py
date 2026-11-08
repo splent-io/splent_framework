@@ -1135,11 +1135,16 @@ class TestMenuSlot:
 
     @pytest.fixture(autouse=True)
     def _hooks(self):
+        # A booted registry left by another test would credit the callbacks
+        # to the test module instead of the feature that holds them.
         from splent_framework.hooks.template_hooks import clear_hooks
+        from splent_framework.refinement.registry import clear_registry
 
+        clear_registry()
         clear_hooks()
         yield
         clear_hooks()
+        clear_registry()
 
     @staticmethod
     def _hook(feature, html):
