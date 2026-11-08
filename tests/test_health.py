@@ -18,13 +18,14 @@ from splent_framework.managers.health_manager import (
     HEALTH_PATH_KEY,
     READY_PATH_KEY,
     READY_TIMEOUT_KEY,
+    VERSION_PATH_KEY,
     HealthManager,
 )
 
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
-    for key in (HEALTH_PATH_KEY, READY_PATH_KEY, READY_TIMEOUT_KEY):
+    for key in (HEALTH_PATH_KEY, READY_PATH_KEY, READY_TIMEOUT_KEY, VERSION_PATH_KEY):
         monkeypatch.delenv(key, raising=False)
 
 
@@ -203,3 +204,63 @@ def test_the_factory_wraps_it_last():
     from splent_framework import app_factory
 
     assert app_factory._PIPELINE[-1][0] == "health"
+
+
+def _product(tmp_path, monkeypatch, version='version = "0.3.2"'):
+    product = tmp_path / "shop_app"
+    product.mkdir()
+    (product / "pyproject.toml").write_text(
+        f'[project]\nname = "shop_app"\n{version}\n'
+    )
+    monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+    monkeypatch.setenv("SPLENT_APP", "shop_app")
+
+
+def test_version_names_the_product_and_its_release(tmp_path, monkeypatch):
+    _product(tmp_path, monkeypatch)
+    app = _app(tmp_path)
+    HealthManager.init_app(app)
+
+    response = _get(app, "/version")
+
+    assert response.status_code == 200
+    assert response.json == {"product": "shop_app", "version": "0.3.2"}
+    assert response.headers["Cache-Control"] == "no-store"
+    assert "Set-Cookie" not in response.headers
+    assert _get(app, "/version", method="POST").status_code == 405
+    # The probes still say only yes or no.
+    assert _get(app, "/healthz").json == {"status": "ok"}
+
+
+def test_version_falls_back_to_the_installed_package(tmp_path, monkeypatch):
+    from importlib import metadata
+
+    monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+    monkeypatch.setenv("SPLENT_APP", "shop_app")
+    monkeypatch.setattr(metadata, "version", lambda name: "1.4.0")
+    app = _app(tmp_path)
+    HealthManager.init_app(app)
+
+    assert _get(app, "/version").json == {"product": "shop_app", "version": "1.4.0"}
+
+
+def test_without_a_version_the_path_is_the_apps(tmp_path, monkeypatch):
+    _product(tmp_path, monkeypatch, version="")
+    app = _app(tmp_path)
+    HealthManager.init_app(app)
+
+    assert _get(app, "/version").status_code == 403
+
+
+def test_version_can_move_or_be_turned_off(tmp_path, monkeypatch):
+    _product(tmp_path, monkeypatch)
+    monkeypatch.setenv(VERSION_PATH_KEY, "/about/version")
+    app = _app(tmp_path)
+    HealthManager.init_app(app)
+    assert _get(app, "/about/version").json["version"] == "0.3.2"
+    assert _get(app, "/version").status_code == 403
+
+    monkeypatch.setenv(VERSION_PATH_KEY, "off")
+    app = _app(tmp_path)
+    HealthManager.init_app(app)
+    assert _get(app, "/about/version").status_code == 403

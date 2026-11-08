@@ -1,4 +1,4 @@
-"""Liveness and readiness probes: ``/healthz`` and ``/readyz``.
+"""Liveness and readiness probes, ``/healthz`` and ``/readyz``, and ``/version``.
 
 A deployment needs to ask two questions of a container. Is the process
 alive (``/healthz``), and can it serve, with the database and the services
@@ -51,11 +51,21 @@ listener runs in the probe's thread, in an app context, so it returns at
 once and hands anything slow (a message to send) to a thread of its own; a
 listener that raises is logged and changes nothing in the answer.
 
+``/version`` says which product and which release of it is running, read
+once at start from the product's ``pyproject.toml`` (or the installed
+package when there is none)::
+
+    {"product": "splent_marketplace_app", "version": "0.3.2"}
+
+so whoever deployed it can tell the new release is live. Only the product's
+own version, never the framework's or the features', and nothing when the
+version cannot be read.
+
 Settings, read from the environment first and the product config second:
 
-``SPLENT_HEALTH_PATH``, ``SPLENT_READY_PATH``
-    Where the probes answer, ``/healthz`` and ``/readyz`` by default.
-    ``off`` turns one off.
+``SPLENT_HEALTH_PATH``, ``SPLENT_READY_PATH``, ``SPLENT_VERSION_PATH``
+    Where each answers, ``/healthz``, ``/readyz`` and ``/version`` by
+    default. ``off`` turns one off.
 ``SPLENT_READY_TIMEOUT``
     Seconds a readiness probe may take.
 """
@@ -70,8 +80,10 @@ logger = logging.getLogger(__name__)
 HEALTH_PATH_KEY = "SPLENT_HEALTH_PATH"
 READY_PATH_KEY = "SPLENT_READY_PATH"
 READY_TIMEOUT_KEY = "SPLENT_READY_TIMEOUT"
+VERSION_PATH_KEY = "SPLENT_VERSION_PATH"
 DEFAULT_HEALTH_PATH = "/healthz"
 DEFAULT_READY_PATH = "/readyz"
+DEFAULT_VERSION_PATH = "/version"
 DEFAULT_READY_TIMEOUT = 3.0
 
 CHECKS_KEY = "splent_readiness_checks"
@@ -201,21 +213,62 @@ def _timeout(app) -> float:
     return value if value > 0 else DEFAULT_READY_TIMEOUT
 
 
-class HealthMiddleware:
-    """Answers the two probes before the request reaches Flask."""
+def product_version() -> dict | None:
+    """``{"product": ..., "version": ...}`` of the running product, or None.
 
-    def __init__(self, app, wsgi_app, health_path, ready_path, timeout):
+    The product's ``pyproject.toml`` first, which ``product:release`` writes
+    before it builds the image, then the installed package's metadata.
+    """
+    from importlib import metadata
+
+    from splent_framework.utils.pyproject_reader import PyprojectReader
+
+    product = os.getenv("SPLENT_APP") or None
+    version = None
+    try:
+        reader = PyprojectReader.for_active_app()
+        product = reader.name or product
+        version = reader.version
+    except (FileNotFoundError, RuntimeError):
+        pass
+    if not version and product:
+        try:
+            version = metadata.version(product)
+        except (metadata.PackageNotFoundError, ValueError):
+            pass
+    if not product or not version:
+        return None
+    return {"product": product, "version": str(version)}
+
+
+class HealthMiddleware:
+    """Answers the probes and ``/version`` before the request reaches Flask."""
+
+    def __init__(
+        self,
+        app,
+        wsgi_app,
+        health_path,
+        ready_path,
+        timeout,
+        version_path=None,
+        version=None,
+    ):
         self.app = app
         self.wsgi_app = wsgi_app
         self.health_path = health_path
         self.ready_path = ready_path
         self.timeout = timeout
+        self.version_path = version_path if version else None
+        self._version_body = json.dumps(version).encode() if version else b""
         self._running = threading.Lock()
 
     def __call__(self, environ, start_response):
         path = environ.get("PATH_INFO") or "/"
         if path == self.health_path:
             return self._answer(environ, start_response, True)
+        if path == self.version_path:
+            return self._answer(environ, start_response, True, self._version_body)
         if path == self.ready_path:
             if environ.get("REQUEST_METHOD", "GET") not in ("GET", "HEAD"):
                 return self._answer(environ, start_response, None)
@@ -252,7 +305,7 @@ class HealthMiddleware:
         return not outcome["failed"]
 
     @staticmethod
-    def _answer(environ, start_response, ok):
+    def _answer(environ, start_response, ok, body=None):
         method = environ.get("REQUEST_METHOD", "GET")
         headers = [("Cache-Control", "no-store")]
         if ok is None or method not in ("GET", "HEAD"):
@@ -260,7 +313,8 @@ class HealthMiddleware:
             headers.append(("Allow", "GET, HEAD"))
         else:
             status = "200 OK" if ok else "503 SERVICE UNAVAILABLE"
-            body = json.dumps({"status": "ok" if ok else "unavailable"}).encode()
+            if body is None:
+                body = json.dumps({"status": "ok" if ok else "unavailable"}).encode()
             headers.append(("Content-Type", "application/json"))
         headers.append(("Content-Length", str(len(body))))
         start_response(status, headers)
@@ -272,7 +326,15 @@ class HealthManager:
     def init_app(app) -> HealthMiddleware | None:
         health_path = _path(app, HEALTH_PATH_KEY, DEFAULT_HEALTH_PATH)
         ready_path = _path(app, READY_PATH_KEY, DEFAULT_READY_PATH)
-        if health_path is None and ready_path is None:
+        version_path = _path(app, VERSION_PATH_KEY, DEFAULT_VERSION_PATH)
+        version = product_version() if version_path else None
+        if version_path and version is None:
+            logger.info(
+                "%s is not served: the product's version could not be read.",
+                version_path,
+            )
+            version_path = None
+        if health_path is None and ready_path is None and version_path is None:
             return None
         checks = app.extensions.setdefault(CHECKS_KEY, {})
         if "sqlalchemy" in app.extensions:
@@ -281,16 +343,26 @@ class HealthManager:
         if sessions is not None:
             checks.setdefault("sessions", sessions)
         taken = {rule.rule for rule in app.url_map.iter_rules()}
-        for path in (health_path, ready_path):
-            if path in taken:
+        for path, key in (
+            (health_path, HEALTH_PATH_KEY),
+            (ready_path, READY_PATH_KEY),
+            (version_path, VERSION_PATH_KEY),
+        ):
+            if path is not None and path in taken:
                 logger.warning(
                     "A route of the app answers %s, and the health probe now "
                     "answers it first. Move the route or set %s.",
                     path,
-                    HEALTH_PATH_KEY if path == health_path else READY_PATH_KEY,
+                    key,
                 )
         middleware = HealthMiddleware(
-            app, app.wsgi_app, health_path, ready_path, _timeout(app)
+            app,
+            app.wsgi_app,
+            health_path,
+            ready_path,
+            _timeout(app),
+            version_path,
+            version,
         )
         app.wsgi_app = middleware
         return middleware
