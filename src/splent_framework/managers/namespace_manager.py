@@ -13,7 +13,7 @@ from splent_framework.managers.feature_loader import (
     FeatureStructureValidator,
 )
 from splent_framework.utils.listed_once import list_once
-from splent_framework.utils.path_utils import PathUtils
+from splent_framework.utils.path_utils import PathUtils, product_folder
 from splent_framework.utils.pyproject_reader import PyprojectReader
 
 logger = logging.getLogger(__name__)
@@ -42,7 +42,7 @@ class NamespaceManager:
         refs = NamespaceManager._declared_features(working_dir)
         if refs:
             features_dir = os.path.join(
-                working_dir, os.environ["SPLENT_APP"], "features"
+                working_dir, product_folder(os.environ["SPLENT_APP"]), "features"
             )
             NamespaceManager._add_declared_features(
                 features_dir,
@@ -70,7 +70,7 @@ class NamespaceManager:
         splent_app = os.getenv("SPLENT_APP")
         if not splent_app:
             return []
-        product_dir = os.path.join(working_dir, splent_app)
+        product_dir = os.path.join(working_dir, product_folder(splent_app))
         try:
             entries = PyprojectReader.for_product(product_dir).features_for_env(
                 os.getenv("SPLENT_ENV")

@@ -85,7 +85,9 @@ def _product_root() -> str:
     directory does not exist, WORKING_DIR is taken to be the product itself.
     """
     working_dir = os.getenv("WORKING_DIR", "")
-    app = os.getenv("SPLENT_APP", "").strip()
+    from splent_framework.utils.path_utils import product_folder
+
+    app = product_folder("")
     if app:
         candidate = os.path.join(working_dir, app)
         if os.path.isdir(candidate):

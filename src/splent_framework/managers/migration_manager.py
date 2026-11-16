@@ -163,7 +163,7 @@ class MigrationManager:
         if not splent_app:
             return {}
 
-        product_dir = os.path.join(PathUtils.get_working_dir(), splent_app)
+        product_dir = PathUtils.get_app_base_dir()
 
         # Reported the way FeatureManager._read_features reports it. A product
         # without a pyproject has nothing to migrate, but one that cannot be

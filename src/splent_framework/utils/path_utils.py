@@ -35,6 +35,22 @@ def protected_uploads_dir() -> str:
     )
 
 
+def product_folder(default: str | None = None) -> str | None:
+    """The folder of the active product in the workspace.
+
+    SPLENT_APP names the product (its package, the one Python imports);
+    SPLENT_APP_DIR is the folder it is checked out in, when that is not the
+    same, as a repository called uvlhub holding the product uvlhub_splent.
+    Without SPLENT_APP_DIR the folder is the product's name, which is what a
+    production image always has.
+    """
+    return (
+        os.getenv("SPLENT_APP_DIR", "").strip()
+        or os.getenv("SPLENT_APP", "").strip()
+        or default
+    )
+
+
 class PathUtils:
     @staticmethod
     def get_working_dir():
@@ -43,8 +59,7 @@ class PathUtils:
     @staticmethod
     def get_app_base_dir():
         working_dir = PathUtils.get_working_dir()
-        splent_app = os.getenv("SPLENT_APP", "splent_app")
-        return os.path.join(working_dir, splent_app)
+        return os.path.join(working_dir, product_folder("splent_app"))
 
     @staticmethod
     def get_app_dir():
@@ -53,9 +68,7 @@ class PathUtils:
 
     @staticmethod
     def get_app_env_file():
-        working_dir = PathUtils.get_working_dir()
-        splent_app = os.getenv("SPLENT_APP", "splent_app")
-        docker_dir = os.path.join(working_dir, splent_app, "docker")
+        docker_dir = os.path.join(PathUtils.get_app_base_dir(), "docker")
 
         # In production the container is configured through the deploy env_file
         # (``.env.deploy``), which is the single source of truth for prod values
@@ -109,7 +122,9 @@ class PathUtils:
             )
 
         if is_splent_dev_mode():
-            return os.path.join(working_dir, splent_app, uploads_folder_name())
+            return os.path.join(
+                working_dir, product_folder(splent_app), uploads_folder_name()
+            )
 
         try:
             package = importlib.util.find_spec(splent_app)

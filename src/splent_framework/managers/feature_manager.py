@@ -142,7 +142,7 @@ class FeatureManager:
         clear_asked()
 
         splent_app = self._require_splent_app()
-        product_dir = os.path.join(PathUtils.get_working_dir(), splent_app)
+        product_dir = PathUtils.get_app_base_dir()
 
         features_raw = self._read_features(product_dir)
         self._apply_layout_menu(product_dir)
@@ -223,8 +223,8 @@ class FeatureManager:
 
     def get_features(self) -> list[str]:
         """Return the raw feature entries from the active product's pyproject.toml."""
-        splent_app = self._require_splent_app()
-        product_dir = os.path.join(PathUtils.get_working_dir(), splent_app)
+        self._require_splent_app()
+        product_dir = PathUtils.get_app_base_dir()
         return self._read_features(product_dir)
 
     # ------------------------------------------------------------------
