@@ -1,4 +1,6 @@
+import functools
 import os
+import tomllib
 import importlib.util
 from splent_framework.utils.workspace_env import load_workspace_env
 
@@ -43,12 +45,30 @@ def product_folder(default: str | None = None) -> str | None:
     same, as a repository called uvlhub holding the product uvlhub_splent.
     Without SPLENT_APP_DIR the folder is the product's name, which is what a
     production image always has.
+
+    SPLENT_APP_DIR counts only when it holds the product SPLENT_APP names:
+    a SPLENT_APP set for one process (a test, an override) is never sent to
+    the folder the workspace .env selected for another product.
     """
-    return (
-        os.getenv("SPLENT_APP_DIR", "").strip()
-        or os.getenv("SPLENT_APP", "").strip()
-        or default
-    )
+    app = os.getenv("SPLENT_APP", "").strip()
+    folder = os.getenv("SPLENT_APP_DIR", "").strip()
+    if folder and (not app or folder == app or _holds(folder, app)):
+        return folder
+    return app or folder or default
+
+
+def _holds(folder: str, app: str) -> bool:
+    """Whether WORKING_DIR/<folder> is the product called *app*."""
+    return _project_name(os.getenv("WORKING_DIR", ""), folder) == app
+
+
+@functools.lru_cache(maxsize=32)
+def _project_name(working_dir: str, folder: str) -> str | None:
+    try:
+        with open(os.path.join(working_dir, folder, "pyproject.toml"), "rb") as f:
+            return (tomllib.load(f).get("project") or {}).get("name")
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
 
 
 class PathUtils:

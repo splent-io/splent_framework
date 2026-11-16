@@ -61,3 +61,12 @@ def test_the_feature_manager_reads_the_features_of_the_folder(popeye):
 
     manager = FeatureManager.__new__(FeatureManager)
     assert manager.get_features() == ["acme/OFELIA@v1.0.0"]
+
+
+def test_a_folder_that_holds_another_product_does_not_count(popeye, monkeypatch):
+    """SPLENT_APP set for one process (a test, an override) beats the folder
+    the workspace .env selected for another product."""
+    monkeypatch.setenv("SPLENT_APP", "brutus_app")
+    monkeypatch.setenv("SPLENT_APP_DIR", "POPEYE")
+
+    assert product_folder() == "brutus_app"

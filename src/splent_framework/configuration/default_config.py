@@ -28,7 +28,9 @@ def db_port() -> int:
     return int(raw)
 
 
-def _build_db_uri(db_name_env: str, db_name_default: str) -> str:
+def _build_db_uri(
+    db_name_env: str, db_name_default: str, host_env: str = "MARIADB_HOSTNAME"
+) -> str:
     # The user and password are quoted so that a character with a meaning in
     # a URI (@ / # : ? %) stays part of the credential instead of moving the
     # rest of it into the host or the database name. The result is still a
@@ -39,7 +41,8 @@ def _build_db_uri(db_name_env: str, db_name_default: str) -> str:
     password = quote(os.getenv("MARIADB_PASSWORD", "default_password"), safe="")
     return (
         f"mysql+pymysql://{user}:{password}@"
-        f"{os.getenv('MARIADB_HOSTNAME', 'localhost')}:{db_port()}/"
+        f"{os.getenv(host_env) or os.getenv('MARIADB_HOSTNAME', 'localhost')}"
+        f":{db_port()}/"
         f"{os.getenv(db_name_env, db_name_default)}"
     )
 
@@ -358,8 +361,11 @@ class TestingConfig(Config):
         # And their isolated work too (tasks/isolated.py): a child process
         # per model made a suite wait an hour for imports.
         self.ISOLATED_INLINE = True
+        # The tests may have a database server of their own
+        # (MARIADB_TEST_HOSTNAME): one in memory that does not wait for the
+        # disk on every commit, which development's must.
         self.SQLALCHEMY_DATABASE_URI = _build_db_uri(
-            "MARIADB_TEST_DATABASE", "default_test_db"
+            "MARIADB_TEST_DATABASE", "default_test_db", "MARIADB_TEST_HOSTNAME"
         )
 
 

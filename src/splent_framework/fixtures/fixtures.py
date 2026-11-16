@@ -39,6 +39,34 @@ _TABLES_WITH_MOVED_COUNTER = text(
 )
 
 
+#: The password hash tests use. A real one is slow on purpose (scrypt takes
+#: about 0.2 s and 32 MB per hash and per check), and every test that signs a
+#: user in paid it twice: on uvlhub that was 13% of the whole suite's time.
+TEST_PASSWORD_HASH = "pbkdf2:sha256:1"
+
+
+def fast_password_hashing() -> None:
+    """Make werkzeug's generate_password_hash default to TEST_PASSWORD_HASH.
+
+    Only in the process running the tests: this module is what every
+    feature's conftest imports. The default lives on the function itself,
+    so it holds for code that imported the function by name before. A hash
+    names its method, so check_password_hash reads either kind.
+    """
+    try:
+        from werkzeug import security
+    except ImportError:  # pragma: no cover
+        return
+    fn = security.generate_password_hash
+    defaults = list(fn.__defaults__ or ())
+    if defaults and defaults[0] != TEST_PASSWORD_HASH:
+        defaults[0] = TEST_PASSWORD_HASH
+        fn.__defaults__ = tuple(defaults)
+
+
+fast_password_hashing()
+
+
 def _schema(conn):
     """A digest of the database's schema and of the tables the app declares."""
     rows = [conn.execute(query).all() for query in _SCHEMA_QUERIES]
