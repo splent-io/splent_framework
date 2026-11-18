@@ -81,3 +81,31 @@ msgstr "Algo ha fallado. Inténtalo de nuevo."
 #: ui/__init__.py
 msgid "Close"
 msgstr "Cerrar"
+
+#: ui/__init__.py
+msgid "Confirm"
+msgstr "Confirmar"
+
+#: ui/__init__.py
+msgid "Cancel"
+msgstr "Cancelar"
+
+#: ui/__init__.py
+msgid "Are you sure?"
+msgstr "¿Seguro?"
+
+#: ui/__init__.py
+msgid "Copied"
+msgstr "Copiado"
+
+#: ui/__init__.py
+msgid "Could not copy"
+msgstr "No se ha podido copiar"
+
+#: ui/__init__.py
+msgid "Show password"
+msgstr "Mostrar contraseña"
+
+#: ui/__init__.py
+msgid "Hide password"
+msgstr "Ocultar contraseña"
