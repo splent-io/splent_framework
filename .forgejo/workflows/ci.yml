@@ -1,0 +1,65 @@
+name: CI
+
+# The release gate's checks on every push: ruff, then the whole suite, as root
+# like a product's container and as a plain user like a developer's host.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: ruff
+        run: |
+          pip install --quiet ruff==0.11.8
+          ruff check .
+          ruff format --check .
+
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        user: [root, splent]
+    name: test (${{ matrix.user }})
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install the framework
+        run: |
+          pip install --quiet uv
+          uv pip install --system --quiet -e ".[dev]"
+
+      - name: Prepare the user
+        run: |
+          if [ "${{ matrix.user }}" != root ]; then
+            useradd --create-home "${{ matrix.user }}"
+            chown -R "${{ matrix.user }}:" "$GITHUB_WORKSPACE"
+          fi
+          home=$(getent passwd "${{ matrix.user }}" | cut -d: -f6)
+          su "${{ matrix.user }}" -s /bin/bash -c "
+            HOME=$home git config --global user.name 'SPLENT CI'
+            HOME=$home git config --global user.email ci@splent.io
+          "
+
+      - name: Tests
+        run: |
+          su "${{ matrix.user }}" -s /bin/bash -c "
+            export PATH='$PATH'
+            cd '$GITHUB_WORKSPACE'
+            python -m pytest tests -q -n auto
+          "
