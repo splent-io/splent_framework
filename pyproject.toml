@@ -59,5 +59,6 @@ pythonpath = ["src"]
 filterwarnings = ["ignore::pytest.PytestCollectionWarning"]
 
 [project.urls]
-Homepage = "https://github.com/diverso-lab/splent_framework"
-Issues = "https://github.com/diverso-lab/splent_framework/issues"
+Homepage = "https://splent.io"
+Source = "https://git.splent.io/splent-io/splent_framework"
+Issues = "https://git.splent.io/splent-io/splent_framework/issues"
