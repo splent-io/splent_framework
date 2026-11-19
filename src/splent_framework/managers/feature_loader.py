@@ -602,14 +602,46 @@ class FeatureIntegrator:
 
     def _call_init(self, module, import_name: str) -> None:
         if hasattr(module, "init_feature"):
+            snapshot = dict(self._app.config)
             try:
                 module.init_feature(self._app)
             except Exception as e:
                 raise FeatureError(
                     f"Error in {import_name}.init_feature(app): {e}"
                 ) from e
+            self._trace_init_changes(snapshot, import_name)
         elif self._strict:
             raise FeatureError(f"{import_name} lacks init_feature(app)")
+
+    def _trace_init_changes(self, snapshot: dict, source: str) -> None:
+        """Record the config keys *source*'s init_feature set, as its own.
+
+        A feature that loads later and declares one of those keys as a
+        parameter then finds the value there and keeps it, as it keeps what
+        an earlier inject_config wrote (params.runtime). Without this a skin
+        that set THEME_TOKENS and loaded before the theme lost its palette
+        to the theme's empty default. Nothing is undone here: init_feature
+        runs after the parameters are resolved, so what it writes is
+        deliberate.
+        """
+        trace = self._app.extensions.setdefault("splent_config_trace", {})
+        for key, value in list(self._app.config.items()):
+            if not key.isupper():
+                continue
+            if key in snapshot and snapshot[key] == value:
+                continue
+            entry = {
+                "value": value,
+                "source": source,
+                "layer": layers.FEATURE,
+                "action": "added" if key not in snapshot else "overwritten",
+            }
+            if key in snapshot:
+                entry["prev_value"] = snapshot[key]
+                prev = trace.get(key)
+                if prev:
+                    entry["prev_source"] = prev.get("source")
+            trace[key] = entry
 
     def _register_context_vars(self, module, import_name: str) -> None:
         """Collect the feature's ``inject_context_vars`` so the JinjaManager

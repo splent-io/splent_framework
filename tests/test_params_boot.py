@@ -271,6 +271,30 @@ class TestResolution:
         monkeypatch.setenv("FORMS", "signup")
         assert boot().config["FORMS"] == ["login"]
 
+    def test_what_an_earlier_init_feature_set_beats_the_default(self, ws):
+        """A skin that loads before the theme keeps its palette: the theme's
+        empty THEME_TOKENS default does not replace it."""
+        ws.add_feature(
+            "skin",
+            init_body='app.config["THEME_TOKENS"] = {"primary": "#123456"}',
+        )
+        ws.add_feature("theme", tables=THEME)
+        ws.write_product(["skin", "theme"])
+        app = boot()
+        assert app.config["THEME_TOKENS"] == {"primary": "#123456"}
+        entry = app.extensions["splent_config_trace"]["THEME_TOKENS"]
+        assert entry["layer"] == layers.FEATURE
+        assert entry["source"].endswith(ws.name("skin"))
+
+    def test_the_product_still_beats_an_earlier_init_feature(self, ws):
+        ws.add_feature(
+            "skin",
+            init_body='app.config["THEME_TOKENS"] = {"primary": "#123456"}',
+        )
+        ws.add_feature("theme", tables=THEME)
+        ws.write_product(["skin", "theme"], 'THEME_TOKENS = { primary = "#000" }\n')
+        assert boot().config["THEME_TOKENS"] == {"primary": "#000"}
+
     def test_the_product_config_py_counts_as_the_product(self, ws):
         ws.add_feature("media", tables=MEDIA)
         ws.write_product(["media"])
