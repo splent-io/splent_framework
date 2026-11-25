@@ -36,6 +36,7 @@ DOCUMENTED_SEQUENCE = [
     "keys",
     "cookie_policy",
     "tasks",
+    "schedule",
     "csrf",
     "health",
 ]

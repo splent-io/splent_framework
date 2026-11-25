@@ -70,6 +70,8 @@ class _Contracts:
     by_name: dict[str, tuple[object, object]] = field(default_factory=dict)
     # package name -> its [tool.splent.config_schema], parsed
     params: dict[str, FeatureParams] = field(default_factory=dict)
+    # package name -> its [tool.splent.schedule], raw (None without one)
+    schedules: dict[str, object] = field(default_factory=dict)
     # features found in no source
     missing: list[str] = field(default_factory=list)
 
@@ -161,6 +163,11 @@ class FeatureManager:
 
         # ── Parameters: declared before any feature loads ───────────────
         self._install_params(product_dir, contracts)
+
+        # ── Periodic jobs: what each feature declares and the product
+        # decides, checked once the features' commands are known
+        # (managers/schedule_manager.py) ────────────────────────────────
+        self._keep_schedules(product_dir, features_raw, contracts)
 
         # ── Refinement: collect, validate, populate registry ────────────
         self._setup_refinement_registry(
@@ -394,6 +401,22 @@ class FeatureManager:
             )
         params_runtime.install(self._app, registry)
 
+    def _keep_schedules(
+        self, product_dir: str, entries: list[str], contracts: "_Contracts"
+    ) -> None:
+        """Each feature's [tool.splent.schedule], in load order, and the
+        product's, for the schedule step of the factory."""
+        from splent_framework import schedule
+
+        declared = {}
+        for entry in entries:
+            name = self._parser.parse(entry).name
+            if name in contracts.schedules:
+                declared[name] = contracts.schedules[name]
+        product = PyprojectReader.for_product(product_dir).splent_config.get("schedule")
+        self._app.extensions[schedule.DECLARED] = declared
+        self._app.extensions[schedule.DECLARED_BY_PRODUCT] = product
+
     def _read_contracts(self, product_dir: str, entries: list[str]) -> "_Contracts":
         """Each feature's ``(extensible_raw, refinement_raw)``, read once.
 
@@ -410,8 +433,9 @@ class FeatureManager:
             if found is None:
                 contracts.missing.append(ref.name)
             else:
-                ext_raw, ref_raw, schema_raw, config_raw = found
+                ext_raw, ref_raw, schema_raw, config_raw, schedule_raw = found
                 contracts.by_name[ref.name] = (ext_raw, ref_raw)
+                contracts.schedules[ref.name] = schedule_raw
                 contracts.params[ref.name] = parse_schema(
                     ref.name, schema_raw, config_raw
                 )
@@ -644,11 +668,12 @@ class FeatureManager:
 
     def _read_feature_declarations(
         self, features_dir: str, ref: FeatureRef, snapshot: dict
-    ) -> tuple[object, object, object, object] | None:
-        """:meth:`_read_feature_contract` and the feature's parameters:
-        ``(extensible_raw, refinement_raw, schema_raw, config_raw)``.
-        ``schema_raw`` is None for a feature that declares no
-        [tool.splent.config_schema]."""
+    ) -> tuple[object, object, object, object, object] | None:
+        """:meth:`_read_feature_contract`, the feature's parameters and its
+        periodic jobs: ``(extensible_raw, refinement_raw, schema_raw,
+        config_raw, schedule_raw)``. ``schema_raw`` is None for a feature
+        that declares no [tool.splent.config_schema], ``schedule_raw`` for
+        one that declares no [tool.splent.schedule]."""
         data = self._read_feature_pyproject(features_dir, ref)
         if data is not None:
             splent = data.get("tool", {}).get("splent", {})
@@ -665,6 +690,7 @@ class FeatureManager:
                 splent.get("refinement", {}),
                 splent.get("config_schema"),
                 splent.get("config"),
+                splent.get("schedule"),
             )
 
         item = snapshot.get(ref.name)
@@ -676,6 +702,7 @@ class FeatureManager:
             item.get("refinement") or {},
             item.get("config_schema"),
             None,
+            item.get("schedule"),
         )
 
     def _warn_if_snapshot_stale(self, ref: FeatureRef, item: dict) -> None:

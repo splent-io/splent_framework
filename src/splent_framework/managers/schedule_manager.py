@@ -1,0 +1,88 @@
+"""The periodic jobs of the product's features (splent_framework.schedule).
+
+This step of the factory runs once every feature has loaded, so each job's
+command can be checked against the commands its feature contributes. A job
+that cannot be used is logged as an error and left out; the app still
+starts. When the scheduler is on, the processes that serve requests start
+it with the first request each answers.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import threading
+
+from splent_framework import schedule
+from splent_framework.managers.config_manager import resolve_config_name
+
+logger = logging.getLogger(__name__)
+
+_start_lock = threading.Lock()
+
+
+class ScheduleManager:
+    @staticmethod
+    def init_app(app, config_name: str | None = None) -> schedule.ScheduleState:
+        commands = {
+            short: [command.name for command in found if command.name]
+            for short, found in app.extensions.get(
+                "splent_feature_commands", {}
+            ).items()
+        }
+        built = schedule.build_schedule(
+            app.extensions.get(schedule.DECLARED, {}),
+            app.extensions.get(schedule.DECLARED_BY_PRODUCT),
+            commands,
+        )
+        for error in built.errors:
+            logger.error("[schedule] %s The job is left out.", error)
+        enabled = schedule.enabled_for(resolve_config_name(config_name))
+        state = schedule.ScheduleState(
+            built, enabled, store_factory=lambda: schedule.store_for(app)
+        )
+        app.extensions[schedule.EXTENSION] = state
+        if enabled and built.jobs:
+            app.before_request(lambda: start_once(app))
+        return state
+
+
+def start_once(app) -> None:
+    """Start this process's scheduler, the first time it is asked."""
+    state = schedule.state_of(app)
+    pid = os.getpid()
+    if state is None or state._started_in == pid:
+        return
+    with _start_lock:
+        if state._started_in == pid:
+            return
+        state._started_in = pid
+
+    def report(job, outcome):
+        from splent_framework.observability import report_degraded
+
+        with app.app_context():
+            report_degraded(
+                job.short,
+                f"The scheduled job {job.name} did not end well.",
+                job=job.id,
+                status=outcome["status"],
+                exit=outcome["exit"],
+                seconds=outcome["seconds"],
+                tail=outcome["tail"][-10:],
+            )
+
+    def run():
+        # The store is made here, not in the request: a Redis that does not
+        # answer delays this thread, never the visitor.
+        scheduler = schedule.Scheduler(
+            state.schedule,
+            state.store,
+            report=report,
+            tick=schedule.TICK,
+            ttl=schedule.TTL,
+        )
+        state._scheduler = scheduler
+        scheduler.run_forever()
+
+    threading.Thread(target=run, name="splent-scheduler", daemon=True).start()
