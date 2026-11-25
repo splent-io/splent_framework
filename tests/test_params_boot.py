@@ -514,7 +514,7 @@ class TestParam:
         SettingsService as site_name, and registers no schema: param() did
         not see it, and kept the boot's value."""
         ws.add_feature("theme", tables=THEME)
-        ws.write_product(["theme"], 'SITE_NAME = "uvlhub"\n')
+        ws.write_product(["theme"], 'SITE_NAME = "acmehub"\n')
         app = boot()
         stored = {"site_name": "My hub", "site_logo_size": "64"}
         monkeypatch.setattr(settings_schema, "_stored_values", lambda: stored)
@@ -526,13 +526,13 @@ class TestParam:
 
     def test_nothing_stored_is_the_boots_value(self, ws, monkeypatch):
         ws.add_feature("theme", tables=THEME)
-        ws.write_product(["theme"], 'SITE_NAME = "uvlhub"\n')
+        ws.write_product(["theme"], 'SITE_NAME = "acmehub"\n')
         app = boot()
         monkeypatch.setattr(
             settings_schema, "_stored_values", lambda: {"site_name": ""}
         )
         with app.app_context():
-            assert param(ws.short("theme"), "SITE_NAME") == "uvlhub"
+            assert param(ws.short("theme"), "SITE_NAME") == "acmehub"
 
     def test_only_a_runtime_key_reads_what_an_editor_stored(self, ws, monkeypatch):
         ws.add_feature("theme", tables=THEME)

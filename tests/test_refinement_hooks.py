@@ -334,7 +334,7 @@ class TestModuleOwner:
 
         assert module_owner(f"splent_io.{AUTH}.hooks") == AUTH
         assert module_owner(f"splent_io.{AUTH}") == AUTH
-        assert module_owner("innosoft_app.hooks") == "innosoft_app"
-        assert module_owner("innosoft_app") == "innosoft_app"
+        assert module_owner("acme_app.hooks") == "acme_app"
+        assert module_owner("acme_app") == "acme_app"
         assert module_owner("functools") == "functools"
         assert module_owner("") == ""

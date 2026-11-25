@@ -27,7 +27,7 @@ class TestOneStringForEveryLanguage:
         """Right for a proper noun, which is most of what a product sets."""
         app = make_app()
         with app.test_request_context("/"):
-            assert localized("egc.us.es") == "egc.us.es"
+            assert localized("docs.example.org") == "docs.example.org"
 
     def test_an_empty_value_falls_back_to_the_features_own_default(self):
         app = make_app()

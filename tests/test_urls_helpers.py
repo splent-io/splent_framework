@@ -24,7 +24,7 @@ def test_an_endpoint_is_asked_of_the_app():
 @pytest.mark.parametrize(
     "candidate, expected",
     [
-        ("/courses/egc?tab=2", "/courses/egc?tab=2"),
+        ("/courses/se101?tab=2", "/courses/se101?tab=2"),
         ("  /home ", "/home"),
         ("https://evil.example/", None),
         ("//evil.example/", None),

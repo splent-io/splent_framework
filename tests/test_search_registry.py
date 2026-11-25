@@ -130,9 +130,9 @@ class TestWhereASearchCanBeNarrowedTo:
     """
 
     def test_a_source_says_where_it_can_be_narrowed_to(self, flask_app):
-        _source(scopes=lambda user: [{"key": "egc-20252026", "label": "EGC 2025/2026"}])
+        _source(scopes=lambda user: [{"key": "se101-20252026", "label": "SE101 2025/2026"}])
         assert get_search_scopes(None) == [
-            {"key": "egc-20252026", "label": "EGC 2025/2026"}
+            {"key": "se101-20252026", "label": "SE101 2025/2026"}
         ]
 
     def test_scopes_are_merged_in_source_order(self, flask_app):
@@ -143,12 +143,12 @@ class TestWhereASearchCanBeNarrowedTo:
     def test_the_same_place_offered_twice_is_listed_once(self, flask_app):
         """Pages and attachments of one course are one narrowing."""
         _source(
-            key="pages", order=10, scopes=lambda user: [{"key": "egc", "label": "EGC"}]
+            key="pages", order=10, scopes=lambda user: [{"key": "se101", "label": "SE101"}]
         )
         _source(
-            key="files", order=20, scopes=lambda user: [{"key": "egc", "label": "EGC"}]
+            key="files", order=20, scopes=lambda user: [{"key": "se101", "label": "SE101"}]
         )
-        assert get_search_scopes(None) == [{"key": "egc", "label": "EGC"}]
+        assert get_search_scopes(None) == [{"key": "se101", "label": "SE101"}]
 
     def test_the_reader_reaches_the_source(self, flask_app):
         """Staff may narrow to a course students cannot be shown exists."""
@@ -182,14 +182,14 @@ class TestWhereTheReaderIs:
     """Reading the request is the owner's job too.
 
     The search feature owns /search and nothing else, so it cannot know that
-    a reader sitting on /courses/egc-20252026/pages/lab-5 is inside a course.
+    a reader sitting on /courses/se101-20252026/pages/lab-5 is inside a course.
     The feature that built that URL can.
     """
 
     def test_the_first_source_that_recognises_the_request_answers(self, flask_app):
         _source(key="pages", order=10, current_scope=lambda: None)
-        _source(key="posts", order=20, current_scope=lambda: "egc-20252026")
-        assert get_current_scope() == "egc-20252026"
+        _source(key="posts", order=20, current_scope=lambda: "se101-20252026")
+        assert get_current_scope() == "se101-20252026"
 
     def test_a_later_source_does_not_override_an_earlier_answer(self, flask_app):
         _source(key="pages", order=10, current_scope=lambda: "first")
@@ -210,9 +210,9 @@ class TestWhereTheReaderIs:
             raise RuntimeError("the request went missing")
 
         _source(key="broken", order=10, current_scope=explode)
-        _source(key="fine", order=20, current_scope=lambda: "egc")
+        _source(key="fine", order=20, current_scope=lambda: "se101")
 
-        assert get_current_scope() == "egc"
+        assert get_current_scope() == "se101"
 
 
 class TestClearing:

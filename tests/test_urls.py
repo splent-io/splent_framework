@@ -6,12 +6,12 @@ from splent_framework.urls import absolute_url, configured_root, site_root
 
 
 def test_the_deployment_names_it_whatever_the_host_header_says(monkeypatch):
-    monkeypatch.setenv("SERVER_NAME", "www.uvlhub.io")
+    monkeypatch.setenv("SERVER_NAME", "www.hub.example.org")
     monkeypatch.delenv("PREFERRED_URL_SCHEME", raising=False)
     app = Flask(__name__)
     with app.test_request_context("/", base_url="http://internal-proxy:5000"):
-        assert site_root() == "https://www.uvlhub.io"
-        assert absolute_url("/doi/10.1/x/") == "https://www.uvlhub.io/doi/10.1/x/"
+        assert site_root() == "https://www.hub.example.org"
+        assert absolute_url("/doi/10.1/x/") == "https://www.hub.example.org/doi/10.1/x/"
 
 
 def test_its_scheme_is_the_deployments(monkeypatch):
@@ -34,9 +34,9 @@ def test_the_apps_config_does_not_bind_routing(monkeypatch):
     # the environment, or as SPLENT_SITE_SERVER_NAME in its config.
     monkeypatch.delenv("SERVER_NAME", raising=False)
     app = Flask(__name__)
-    app.config["SPLENT_SITE_SERVER_NAME"] = "uvlhub.io"
+    app.config["SPLENT_SITE_SERVER_NAME"] = "hub.example.org"
     with app.test_request_context("/"):
-        assert site_root() == "https://uvlhub.io"
+        assert site_root() == "https://hub.example.org"
 
 
 def _app_with_a_route():

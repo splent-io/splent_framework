@@ -30,7 +30,7 @@ def _resolving_to(*addresses):
     [
         "http://169.254.169.254/latest/meta-data/model.uvl",
         "http://localhost:5000/model.uvl",
-        "http://uvlhub_splent_db:3306/model.uvl",
+        "http://hub_app_db:3306/model.uvl",
         "https://evil.example.org/model.uvl",
         "https://raw.githubusercontent.com.evil.example/model.uvl",
         "file:///etc/passwd.uvl",

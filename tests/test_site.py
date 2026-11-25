@@ -23,12 +23,12 @@ def test_the_name_the_admin_gave_comes_first(app, monkeypatch):
 
 def test_then_the_config_then_the_product_then_the_package(app, monkeypatch):
     monkeypatch.setattr(site, "_stored_name", lambda: "")
-    monkeypatch.setenv("SPLENT_APP", "uvlhub_splent")
+    monkeypatch.setenv("SPLENT_APP", "hub_app")
     with app.app_context():
-        app.config["SITE_NAME"] = "uvlhub.io"
-        assert site.site_name() == "uvlhub.io"
+        app.config["SITE_NAME"] = "hub.example.org"
+        assert site.site_name() == "hub.example.org"
         app.config["SITE_NAME"] = "  "
-        assert site.site_name() == "uvlhub_splent"
+        assert site.site_name() == "hub_app"
         monkeypatch.delenv("SPLENT_APP")
         assert site.site_name() == "someproduct"
 

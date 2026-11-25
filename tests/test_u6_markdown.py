@@ -78,7 +78,7 @@ class TestTheNewTabRewriteCannotOpenATag:
         assert "target" not in link
 
     def test_a_link_inside_the_site_is_left_alone(self):
-        (link,) = _tags(render_markdown("[lab](/cursos/egc/lab-5)", True), "a")
+        (link,) = _tags(render_markdown("[lab](/cursos/se101/lab-5)", True), "a")
         assert "target" not in link
 
 

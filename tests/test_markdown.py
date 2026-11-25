@@ -161,7 +161,7 @@ class TestLinksThatLeaveTheSite:
     def test_a_link_within_the_wiki_does_not(self):
         """Everything a stored body writes about its own material is a path,
         so having a host is the same question as being somewhere else."""
-        html = render_markdown("[lab 5](/cursos/egc/pagina/lab-5)", True)
+        html = render_markdown("[lab 5](/cursos/se101/pagina/lab-5)", True)
         assert "target=" not in html
 
     def test_it_still_carries_the_rel_that_makes_it_safe(self):

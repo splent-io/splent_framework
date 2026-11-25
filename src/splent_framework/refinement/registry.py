@@ -232,7 +232,7 @@ def module_owner(module: str | None) -> str:
 
     ``<org>.splent_feature_<name>.<...>`` belongs to component [1], and so
     does a module of any feature the booted product lists, whatever its
-    name. Any other module (a product package such as ``innosoft_app.hooks``,
+    name. Any other module (a product package such as ``acme_app.hooks``,
     a script, ``functools``) belongs to its top-level package.
     """
     module = module or ""

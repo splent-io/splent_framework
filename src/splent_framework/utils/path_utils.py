@@ -42,7 +42,7 @@ def product_folder(default: str | None = None) -> str | None:
 
     SPLENT_APP names the product (its package, the one Python imports);
     SPLENT_APP_DIR is the folder it is checked out in, when that is not the
-    same, as a repository called uvlhub holding the product uvlhub_splent.
+    same, as a repository called hub holding the product hub_app.
     Without SPLENT_APP_DIR the folder is the product's name, which is what a
     production image always has.
 

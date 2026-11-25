@@ -320,7 +320,7 @@ def test_the_product_s_timezone_and_languages_are_not_the_framework_s(
     tmp_path, monkeypatch
 ):
     # The framework set these on the instance in __init__, which hides a
-    # class attribute: diversolab_app declared ["en", "es"] and got ["en"],
+    # class attribute: a product declared ["en", "es"] and got ["en"],
     # and the trace said the product had chosen it.
     for key in _LOCALE_KEYS:
         monkeypatch.delenv(key, raising=False)

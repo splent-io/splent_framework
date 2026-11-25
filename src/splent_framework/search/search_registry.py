@@ -110,7 +110,7 @@ def register_search_source(
         current_scope: optional ``() -> str | None`` saying where the
             reader is standing right now, read out of the request. It is
             this feature's job and not the search feature's: only the
-            feature that owns ``/courses/egc-20252026/pages/lab-5`` knows
+            feature that owns ``/courses/se101-20252026/pages/lab-5`` knows
             that the second segment names a course, and a search feature
             that took the URL apart itself would be guessing at another
             feature's routing, would guess wrong the day the product serves

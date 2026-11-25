@@ -31,7 +31,7 @@ features = [
 ]
 
 [tool.splent.uvl]
-mirror = "uvlhub.io"
+mirror = "uvl.example.org"
 doi = "10.5281/zenodo.123"
 file = "my_app.uvl"
 """
@@ -235,7 +235,7 @@ class TestSplentConfig:
     def test_uvl_config(self, tmp_path):
         write_pyproject(tmp_path, FULL_PYPROJECT)
         uvl = PyprojectReader.for_product(str(tmp_path)).uvl_config
-        assert uvl["mirror"] == "uvlhub.io"
+        assert uvl["mirror"] == "uvl.example.org"
         assert uvl["doi"] == "10.5281/zenodo.123"
         assert uvl["file"] == "my_app.uvl"
 

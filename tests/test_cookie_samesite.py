@@ -1,8 +1,8 @@
 """SameSite and Secure of the session cookies come from the environment too.
 
 The framework fixed SameSite=Lax and nothing in the environment could change
-it, while uvlhub read SESSION_COOKIE_SAMESITE and SESSION_COOKIE_SECURE from
-its .env. The Flamapy IDE asks /api/v1/auth/status from another site, with
+it, while products read SESSION_COOKIE_SAMESITE and SESSION_COOKIE_SECURE
+from their .env. The Flamapy IDE asks /api/v1/auth/status from another site, with
 the user's cookies, and a Lax cookie never goes along. Lax stays the
 default; None is allowed, with a warning whenever the cookie may go out
 without Secure, which browsers refuse.

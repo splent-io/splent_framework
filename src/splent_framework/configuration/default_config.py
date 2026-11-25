@@ -131,11 +131,12 @@ def parse_samesite(raw: str, name: str = "SameSite") -> str:
 def _cookie_settings() -> dict:
     """SameSite and Secure for the session and remember-me cookies.
 
-    The variables uvlhub read, under the same names. The remember-me cookie
-    follows the session cookie unless its own variable says otherwise, so
-    one line moves both. ``SESSION_COOKIE_SECURE=true`` marks the session
-    cookie Secure on every request; ``false`` leaves it to
-    SPLENT_COOKIE_SECURE, whose ``auto`` still marks it over HTTPS.
+    Read from the variables a product's .env has long used, under the same
+    names. The remember-me cookie follows the session cookie unless its own
+    variable says otherwise, so one line moves both.
+    ``SESSION_COOKIE_SECURE=true`` marks the session cookie Secure on every
+    request; ``false`` leaves it to SPLENT_COOKIE_SECURE, whose ``auto``
+    still marks it over HTTPS.
     """
     settings = {}
     for prefix in ("SESSION", "REMEMBER"):

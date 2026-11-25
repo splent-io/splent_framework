@@ -143,7 +143,7 @@ def find_spl_uvl(
     """Path to SPL *name*'s model if it is on disk. Never touches the network."""
     for directory in working_copy_candidates(workspace, name):
         if os.path.isdir(directory):
-            # An author may keep the model under the name UVLHub knows it by.
+            # An author may keep the model under the name the UVL mirror knows it by.
             model = _model_in(directory, name, any_uvl=True)
             if model:
                 return model

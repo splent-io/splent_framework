@@ -41,7 +41,7 @@ _TABLES_WITH_MOVED_COUNTER = text(
 
 #: The password hash tests use. A real one is slow on purpose (scrypt takes
 #: about 0.2 s and 32 MB per hash and per check), and every test that signs a
-#: user in paid it twice: on uvlhub that was 13% of the whole suite's time.
+#: user in paid it twice: in one product's suite that was 13% of the whole run.
 TEST_PASSWORD_HASH = "pbkdf2:sha256:1"
 
 

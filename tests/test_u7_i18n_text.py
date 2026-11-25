@@ -30,7 +30,7 @@ def make_app(default="es", supported=("es", "en")):
         "Lab:5",
         "Tel:+34 954 55 00 00",
         "FAQ:preguntas",
-        "Web: diversolab",
+        "Web: acme",
         "No: 5",
         "Sat: 10:00",
         "Re: your message",
