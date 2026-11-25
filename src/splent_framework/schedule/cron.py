@@ -12,7 +12,8 @@ day that matches either one runs, as cron does. ``@hourly``, ``@daily``
 (``@midnight``), ``@weekly``, ``@monthly`` and ``@yearly`` (``@annually``)
 stand for their usual expressions.
 
-Times are the server's local time, as the process sees it (``TZ``).
+The expression names wall-clock times; ``clock.py`` reads them on the
+product's time zone (SCHEDULE_TIMEZONE, else the site's).
 """
 
 from __future__ import annotations
@@ -74,6 +75,9 @@ class Cron:
     weekdays: frozenset  # 0 is Sunday; 7 is folded into 0
     days_restricted: bool
     weekdays_restricted: bool
+    #: Neither the minute nor the hour field starts with ``*``: a time of
+    #: day, which runs once when daylight saving skips or repeats it.
+    fixed_time: bool = False
 
     def matches(self, when: datetime) -> bool:
         """Whether the minute of ``when`` is one the expression names."""
@@ -142,6 +146,7 @@ def parse(text: str) -> Cron:
         weekdays=weekdays,
         days_restricted=parts[2] != "*",
         weekdays_restricted=parts[4] != "*",
+        fixed_time=not parts[0].startswith("*") and not parts[1].startswith("*"),
     )
     if not cron.weekdays_restricted and not _some_day_exists(cron):
         raise CronError(f"{written!r} names a day no month of those has.")

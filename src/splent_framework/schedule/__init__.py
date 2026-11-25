@@ -18,10 +18,17 @@ Where it runs
     the others look again every 30 seconds and take over within 90 when the
     leader goes away (a worker restarted, a container replaced).
 
+On what clock
+    The cron expressions are times on the product's time zone:
+    ``SCHEDULE_TIMEZONE`` (an IANA name such as ``Europe/Madrid``) when it
+    sets one, otherwise the site's own ``TIMEZONE``. A name the system does
+    not know is logged as an error and the jobs run on UTC. Daylight saving
+    runs a job at a fixed time once (``clock.py``).
+
 What an app holds
     ``app.extensions["splent_schedule"]``, a :class:`ScheduleState`: the
     jobs, the ones the product turned off, what could not be used, whether
-    the scheduler is on, and its store.
+    the scheduler is on, the time zone, and its store.
 
 ``splent schedule:list`` shows the jobs, their next and last runs and the
 leader's heartbeat; ``splent schedule:run <id>`` runs one now.
@@ -34,6 +41,14 @@ import os
 import tempfile
 from dataclasses import dataclass, field
 
+from splent_framework.schedule.clock import (
+    UTC,
+    TimezoneError,
+    as_utc,
+    next_run,
+    zone_for,
+    zone_named,
+)
 from splent_framework.schedule.cron import Cron, CronError, parse
 from splent_framework.schedule.jobs import (
     DEFAULT_TIMEOUT,
@@ -78,6 +93,7 @@ __all__ = [
     "Schedule",
     "ScheduleState",
     "Scheduler",
+    "TimezoneError",
     "apply_overrides",
     "build_schedule",
     "describe",
@@ -88,6 +104,8 @@ __all__ = [
     "splent_command",
     "state_of",
     "store_for",
+    "zone_for",
+    "zone_named",
 ]
 
 
@@ -96,6 +114,9 @@ class ScheduleState:
     schedule: Schedule
     enabled: bool
     store_factory: object = None
+    #: The clock the cron expressions are read on, and its name.
+    zone: object = UTC
+    zone_name: str = "UTC"
     _store: object = field(default=None, repr=False)
     _scheduler: Scheduler | None = field(default=None, repr=False)
     _started_in: int | None = field(default=None, repr=False)
@@ -165,7 +186,8 @@ def describe(app, now=None) -> dict:
     state = state_of(app)
     if state is None:
         return {"enabled": False, "jobs": [], "off": [], "errors": [], "leader": None}
-    now = now or datetime.now()
+    # A naive ``now`` is a time on the jobs' clock; "next" is shown on it.
+    now = as_utc(now or datetime.now(UTC), state.zone)
     stored = {}
     store_kind = None
     try:
@@ -187,7 +209,9 @@ def describe(app, now=None) -> dict:
             "off": off,
             "next": None
             if off
-            else job.cron.next_after(now).isoformat(timespec="minutes"),
+            else next_run(job.cron, now, state.zone)
+            .replace(tzinfo=None)
+            .isoformat(timespec="minutes"),
             "last": jobs_state.get(job.id, {}).get("last"),
             "running": False,
         }
@@ -200,6 +224,7 @@ def describe(app, now=None) -> dict:
 
     return {
         "enabled": state.enabled,
+        "timezone": state.zone_name,
         "store": store_kind,
         "leader": stored.get("leader"),
         "jobs": [row(job) for job in state.schedule.jobs],

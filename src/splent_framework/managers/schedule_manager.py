@@ -39,8 +39,17 @@ class ScheduleManager:
         for error in built.errors:
             logger.error("[schedule] %s The job is left out.", error)
         enabled = schedule.enabled_for(resolve_config_name(config_name))
+        try:
+            zone, zone_name = schedule.zone_for(app)
+        except schedule.TimezoneError as exc:
+            logger.error("[schedule] SCHEDULE_TIMEZONE: %s The jobs run on UTC.", exc)
+            zone, zone_name = schedule.UTC, "UTC"
         state = schedule.ScheduleState(
-            built, enabled, store_factory=lambda: schedule.store_for(app)
+            built,
+            enabled,
+            store_factory=lambda: schedule.store_for(app),
+            zone=zone,
+            zone_name=zone_name,
         )
         app.extensions[schedule.EXTENSION] = state
         if enabled and built.jobs:
@@ -86,6 +95,7 @@ def start_once(app) -> None:
             report=report,
             tick=schedule.TICK,
             ttl=schedule.TTL,
+            zone=state.zone,
         )
         state._scheduler = scheduler
         scheduler.run_forever()

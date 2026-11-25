@@ -28,6 +28,8 @@ import threading
 import time
 from datetime import datetime, timedelta
 
+from splent_framework.schedule.clock import UTC, as_utc, is_due
+
 logger = logging.getLogger(__name__)
 
 #: Lines of a run's output kept with its outcome.
@@ -47,6 +49,10 @@ def splent_command() -> list[str]:
 
 
 def minute_key(when: datetime) -> str:
+    """The key of a real minute: in UTC, so the hour a clock repeats when
+    daylight saving ends has keys of its own."""
+    if when.tzinfo is not None:
+        when = when.astimezone(UTC)
     return when.strftime("%Y-%m-%dT%H:%M")
 
 
@@ -61,7 +67,7 @@ def run_job(
     for by someone) is not one of the job's minutes: only a run going on
     holds it back.
     """
-    minute = (minute or datetime.now()).replace(second=0, microsecond=0)
+    minute = (minute or datetime.now(UTC)).replace(second=0, microsecond=0)
     key = f"manual-{time.time()}" if manual else minute_key(minute)
     claim = store.claim(job.id, key, job.timeout + GRACE + 60)
     if claim is None:
@@ -156,14 +162,26 @@ class Scheduler:
     """The loop of one process. ``start`` runs it in a daemon thread."""
 
     def __init__(
-        self, schedule, store, *, report=None, tick=30.0, ttl=90.0, clock=None
+        self,
+        schedule,
+        store,
+        *,
+        report=None,
+        tick=30.0,
+        ttl=90.0,
+        clock=None,
+        zone=UTC,
     ):
         self.schedule = schedule
         self.store = store
         self.report = report
         self.tick_seconds = tick
         self.ttl = ttl
-        self.clock = clock or datetime.now
+        # Real minutes are counted in UTC; ``zone`` is the clock the cron
+        # expressions are read on (clock.py). A naive time from ``clock``
+        # is a time on ``zone``.
+        self.clock = clock or (lambda: datetime.now(UTC))
+        self.zone = zone
         self.identity = f"{socket.gethostname()}:{os.getpid()}"
         self._last: datetime | None = None
         self._running: set[str] = set()
@@ -198,7 +216,7 @@ class Scheduler:
         if not self.store.lead(self.identity, self.ttl):
             self._last = None
             return []
-        now = self.clock().replace(second=0, microsecond=0)
+        now = as_utc(self.clock(), self.zone).replace(second=0, microsecond=0)
         if self._last is None or self._last >= now:
             # Leading anew (or the clock went back): only this minute.
             self._last = now - timedelta(minutes=1)
@@ -213,7 +231,7 @@ class Scheduler:
         self._last = now
         started = []
         for job in self.schedule.jobs:
-            due = [m for m in minutes if job.cron.matches(m)]
+            due = [m for m in minutes if is_due(job.cron, m, self.zone)]
             if not due:
                 continue
             with self._lock:
