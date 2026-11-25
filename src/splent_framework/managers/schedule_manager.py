@@ -4,7 +4,7 @@ This step of the factory runs once every feature has loaded, so each job's
 command can be checked against the commands its feature contributes. A job
 that cannot be used is logged as an error and left out; the app still
 starts. When the scheduler is on, the processes that serve requests start
-it with the first request each answers.
+it with the first request each answers, the readiness probe included.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import threading
 
 from splent_framework import schedule
 from splent_framework.managers.config_manager import resolve_config_name
+from splent_framework.managers.health_manager import register_readiness_listener
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +44,11 @@ class ScheduleManager:
         )
         app.extensions[schedule.EXTENSION] = state
         if enabled and built.jobs:
+            # Any request starts it, and so does the readiness probe, which
+            # the health middleware answers before any request hook: a site
+            # nobody visits still has its container's healthcheck.
             app.before_request(lambda: start_once(app))
+            register_readiness_listener("schedule", lambda failed: start_once(app), app)
         return state
 
 

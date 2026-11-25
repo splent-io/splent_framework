@@ -199,6 +199,11 @@ def test_the_app_keeps_the_jobs_and_starts_with_its_first_request(monkeypatch):
     assert started == []
     app.test_client().get("/")
     assert started == [app]
+    # The readiness probe, answered before any request hook, starts it too.
+    from splent_framework.managers.health_manager import tell_readiness_listeners
+
+    tell_readiness_listeners(app, [])
+    assert started == [app, app]
 
 
 def test_a_job_whose_command_is_missing_is_left_out_and_logged(caplog, monkeypatch):

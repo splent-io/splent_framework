@@ -13,8 +13,8 @@ When it runs
 
 Where it runs
     In the processes that serve requests. Each starts its loop with the
-    first request it answers (a healthcheck is one), never in a command, a
-    test client or a job's own process. The one that gets the lock leads;
+    first request it answers, or the first readiness probe (the container's
+    healthcheck), never in a command or a job's own process. The one that gets the lock leads;
     the others look again every 30 seconds and take over within 90 when the
     leader goes away (a worker restarted, a container replaced).
 
