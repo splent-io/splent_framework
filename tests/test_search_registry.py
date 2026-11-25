@@ -130,7 +130,9 @@ class TestWhereASearchCanBeNarrowedTo:
     """
 
     def test_a_source_says_where_it_can_be_narrowed_to(self, flask_app):
-        _source(scopes=lambda user: [{"key": "se101-20252026", "label": "SE101 2025/2026"}])
+        _source(
+            scopes=lambda user: [{"key": "se101-20252026", "label": "SE101 2025/2026"}]
+        )
         assert get_search_scopes(None) == [
             {"key": "se101-20252026", "label": "SE101 2025/2026"}
         ]
@@ -143,10 +145,14 @@ class TestWhereASearchCanBeNarrowedTo:
     def test_the_same_place_offered_twice_is_listed_once(self, flask_app):
         """Pages and attachments of one course are one narrowing."""
         _source(
-            key="pages", order=10, scopes=lambda user: [{"key": "se101", "label": "SE101"}]
+            key="pages",
+            order=10,
+            scopes=lambda user: [{"key": "se101", "label": "SE101"}],
         )
         _source(
-            key="files", order=20, scopes=lambda user: [{"key": "se101", "label": "SE101"}]
+            key="files",
+            order=20,
+            scopes=lambda user: [{"key": "se101", "label": "SE101"}],
         )
         assert get_search_scopes(None) == [{"key": "se101", "label": "SE101"}]
 
