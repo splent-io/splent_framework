@@ -40,6 +40,7 @@ from splent_framework.managers.schedule_manager import ScheduleManager
 from splent_framework.managers.task_manager import TaskManager
 from splent_framework.managers.config_manager import resolve_config_name
 from splent_framework.configuration.default_config import operator_settings
+from splent_framework.configuration.product_environment import apply_product_config
 from splent_framework.configuration.layers import ENVIRONMENT, carry_drift
 from splent_framework.api import init_app as init_api
 from splent_framework.keys import init_app as init_keys
@@ -73,7 +74,22 @@ def apply_operator_settings(app, config_name: str | None = None) -> None:
 
 # Initialisation pipeline. Order matters.
 # Each step is a (label, callable) pair.  The callable receives (app, **kwargs).
+def apply_product_environment(config_name: str | None = None) -> None:
+    """The product's [tool.splent.config] under the environment, before
+    anything reads it (configuration/product_environment.py). Not in the
+    testing profile: tests run on the .env the merge wrote, and a variable
+    one test's app put into the process would stay for the next."""
+    if resolve_config_name(config_name) != "testing":
+        apply_product_config()
+
+
 _PIPELINE = [
+    # First: the framework's config reads TIMEZONE, and the features their
+    # keys, from the environment.
+    (
+        "product_environment",
+        lambda app, **kw: apply_product_environment(kw.get("config_name")),
+    ),
     ("namespaces", lambda app, **kw: NamespaceManager.init_app(app)),
     (
         "config",

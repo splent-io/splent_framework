@@ -52,8 +52,10 @@ def test_the_clock_is_the_products(app):
 def test_a_zone_nobody_knows_is_the_default(app):
     app.config["TIMEZONE"] = "Mars/Olympus"
     with app.app_context():
-        assert site.site_timezone() == ZoneInfo("Europe/Madrid")
+        assert (
+            site.site_timezone() == ZoneInfo(site.DEFAULT_TIMEZONE) == ZoneInfo("UTC")
+        )
 
 
 def test_without_an_app_it_is_the_default():
-    assert site.site_timezone() == ZoneInfo("Europe/Madrid")
+    assert site.site_timezone() == ZoneInfo(site.DEFAULT_TIMEZONE) == ZoneInfo("UTC")

@@ -13,6 +13,7 @@ import pytest
 from splent_framework import app_factory
 
 DOCUMENTED_SEQUENCE = [
+    "product_environment",
     "namespaces",
     "config",
     "proxies",

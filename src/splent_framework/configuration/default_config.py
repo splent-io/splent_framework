@@ -249,7 +249,9 @@ class Config:
     # sets them as class attributes like any other key, and a variable of
     # the same name in the environment wins over both (see __init__).
     # BABEL_SUPPORTED_LOCALES left as None is the default locale alone.
-    TIMEZONE = "Europe/Madrid"
+    # UTC unless the product names its own (TIMEZONE in its
+    # [tool.splent.config]): nothing in the framework assumes a country.
+    TIMEZONE = "UTC"
     BABEL_DEFAULT_LOCALE = "en"
     BABEL_SUPPORTED_LOCALES = None
     BABEL_NEGOTIATE_FROM_HEADER = False
@@ -266,7 +268,7 @@ class Config:
         # framework's own default always landed on the instance, which hides
         # a class attribute, so a product that chose UTC ran on Madrid time.
         timezone = (os.getenv("TIMEZONE") or "").strip()
-        self.TIMEZONE = timezone or self.TIMEZONE or "Europe/Madrid"
+        self.TIMEZONE = timezone or self.TIMEZONE or "UTC"
 
         # A copy, so a product or a feature that edits the options in place
         # changes its own app and not the framework default every other app

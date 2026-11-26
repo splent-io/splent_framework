@@ -53,7 +53,7 @@ class TestProductDeclaredKeys:
         class Product(DevelopmentConfig):
             def __init__(self):
                 super().__init__()
-                self.TIMEZONE = "UTC"
+                self.TIMEZONE = "America/New_York"
                 self.BABEL_DEFAULT_LOCALE = self.BABEL_DEFAULT_LOCALE
 
         keys = layers.product_declared_keys(Product, Product())
@@ -359,7 +359,7 @@ def test_a_product_s_default_locale_is_among_its_supported_ones(tmp_path, monkey
     app, _ = _load(name)
 
     assert app.config["BABEL_SUPPORTED_LOCALES"] == ["es"]
-    assert app.config["TIMEZONE"] == "Europe/Madrid"
+    assert app.config["TIMEZONE"] == "UTC"
     assert app.config["BABEL_NEGOTIATE_FROM_HEADER"] is False
 
 

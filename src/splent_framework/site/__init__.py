@@ -8,7 +8,7 @@ and six wrote ``Europe/Madrid`` by hand for "now". They ask here:
   Appearance editor, else SITE_NAME, else the product (SPLENT_APP), else
   the app's package.
 - ``site_root()``: the address the site answers at (splent_framework.urls).
-- ``site_timezone()``: the product's TIMEZONE (Europe/Madrid unless it says
+- ``site_timezone()``: the product's TIMEZONE (UTC unless it says
   otherwise); ``local_now()`` and ``local_today()`` in it.
 """
 
@@ -24,7 +24,9 @@ from splent_framework.urls import site_root
 
 __all__ = ["local_now", "local_today", "site_name", "site_root", "site_timezone"]
 
-DEFAULT_TIMEZONE = "Europe/Madrid"
+#: The time zone of a product that names none. UTC rather than the zone of
+#: whoever wrote the framework: a product says its own in TIMEZONE.
+DEFAULT_TIMEZONE = "UTC"
 
 
 def _stored_name() -> str:
