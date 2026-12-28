@@ -238,21 +238,80 @@ def clear_storage_moves() -> None:
     _moves.clear()
 
 
+class StorageNotKept(RuntimeError):
+    """Moving the files would take them out of a volume and leave them on
+    the container's own disk, which goes with the container."""
+
+
+def _mount_of(path) -> str:
+    """The mount point ``path`` is on, or will be once it is created."""
+    path = os.path.realpath(path)
+    while not os.path.ismount(path):
+        path = os.path.dirname(path)
+    return path
+
+
+def _root_is_thrown_away() -> bool:
+    """Whether / is a container's own disk, an overlay on its image."""
+    try:
+        with open("/proc/self/mounts", encoding="utf-8") as mounts:
+            fields = [line.split() for line in mounts]
+    except OSError:
+        return False
+    return any(f[1] == "/" and f[2] == "overlay" for f in fields if len(f) > 2)
+
+
+def _refuse_to_lose(source, target) -> None:
+    """Raise StorageNotKept when ``source`` is on a volume and ``target``
+    is not."""
+    root = os.path.abspath(os.sep)
+    if _mount_of(source) == root or _mount_of(target) != root:
+        return
+    if _root_is_thrown_away():
+        raise StorageNotKept(
+            f"The files in {source} are on a volume, and the storage, "
+            f"{storage_root()}, is not. Moved there, they would be lost with "
+            "this container. Nothing was moved. Mount a volume at "
+            f"{storage_root()} and start again."
+        )
+
+
+def _what_moves(move) -> tuple:
+    """Where a registered move takes from, where to, and which entries."""
+    source = move["source"]
+    if callable(source):
+        source = source(current_app._get_current_object())
+    storage = FeatureStorage(move["feature"])
+    if move["into"]:
+        target = storage.path(move["into"], public=move["public"])
+    else:
+        target = storage.public_dir if move["public"] else storage.private_dir
+    entries = []
+    if (
+        source
+        and os.path.isdir(source)
+        and os.path.abspath(source) != os.path.abspath(target)
+    ):
+        only = move["only"]
+        entries = [e for e in os.listdir(source) if not only or only(e)]
+    return source, target, entries, move
+
+
 def migrate_storage(app, dry_run: bool = False) -> list[dict]:
     """Move every registered source's entries into their feature's folder,
     once: what is moved is gone from the source, so a second run finds
     nothing to do. An entry already in the target is left where it was and
-    reported, never overwritten. Answers a report per move."""
+    reported, never overwritten. Answers a report per move.
+
+    Raises StorageNotKept, before anything moves, when files would go from a
+    volume to the container's own disk."""
     reports = []
     with app.app_context():
-        for move in _moves:
-            source = move["source"](app) if callable(move["source"]) else move["source"]
-            storage = FeatureStorage(move["feature"])
-            target = (
-                storage.path(move["into"], public=move["public"])
-                if move["into"]
-                else (storage.public_dir if move["public"] else storage.private_dir)
-            )
+        for source, target, entries, _move in map(_what_moves, _moves):
+            if entries:
+                _refuse_to_lose(source, target)
+        # Listed again, one at a time: two moves may share a source.
+        for source, target, entries, move in map(_what_moves, _moves):
             report = {
                 "feature": move["feature"],
                 "source": source,
@@ -261,16 +320,7 @@ def migrate_storage(app, dry_run: bool = False) -> list[dict]:
                 "kept": [],
             }
             reports.append(report)
-            if not source or not os.path.isdir(source):
-                continue
-            if os.path.abspath(source) == os.path.abspath(target):
-                continue
-            entries = [
-                e for e in os.listdir(source) if not move["only"] or move["only"](e)
-            ]
-            if not entries:
-                continue
-            if not dry_run:
+            if entries and not dry_run:
                 os.makedirs(target, exist_ok=True)
             for entry in entries:
                 destination = os.path.join(target, entry)

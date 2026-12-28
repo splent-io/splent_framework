@@ -6,7 +6,9 @@ import threading
 import pytest
 from flask import Flask
 
+from splent_framework import storage as storage_module
 from splent_framework.storage import (
+    StorageNotKept,
     clear_storage_moves,
     feature_name,
     feature_storage,
@@ -140,3 +142,74 @@ def test_the_commands_say_where_and_migrate(app, tmp_path):
     runner = app.test_cli_runner()
     assert str(tmp_path / "storage") in runner.invoke(args=["storage", "where"]).output
     assert "Storage in step." in runner.invoke(args=["storage", "migrate"]).output
+
+
+def _mounted(monkeypatch, *mounts, throwaway=True):
+    """Pretend the container's disk is thrown away with it and ``mounts``
+    are its volumes."""
+    real = [os.path.realpath(m) for m in mounts]
+    monkeypatch.setattr(storage_module, "_root_is_thrown_away", lambda: throwaway)
+    monkeypatch.setattr(
+        storage_module.os.path, "ismount", lambda path: path == "/" or path in real
+    )
+
+
+def test_files_never_leave_a_volume_for_the_containers_own_disk(
+    app, tmp_path, monkeypatch
+):
+    # The product's compose mounts static/uploads and not the storage: what
+    # moved was gone with the next container.
+    loose, uploads = tmp_path / "loose", tmp_path / "uploads"
+    for folder in (loose, uploads):
+        folder.mkdir()
+        (folder / "photo.jpg").write_text("photo")
+    register_storage_move("careers", str(loose))
+    register_storage_move("media", str(uploads), public=True)
+    _mounted(monkeypatch, uploads)
+
+    for dry_run in (True, False):
+        with pytest.raises(StorageNotKept) as refused:
+            migrate_storage(app, dry_run=dry_run)
+        assert str(uploads) in str(refused.value)
+        assert str(tmp_path / "storage") in str(refused.value)
+
+    # Nothing moved, not even what an earlier move could have.
+    assert (uploads / "photo.jpg").read_text() == "photo"
+    assert (loose / "photo.jpg").read_text() == "photo"
+    assert not (tmp_path / "storage").exists()
+
+
+def test_files_move_when_the_storage_is_a_volume_too(app, tmp_path, monkeypatch):
+    uploads, storage = tmp_path / "uploads", tmp_path / "storage"
+    uploads.mkdir()
+    storage.mkdir()
+    (uploads / "photo.jpg").write_text("photo")
+    register_storage_move("media", str(uploads), public=True)
+    _mounted(monkeypatch, uploads, storage)
+
+    assert migrate_storage(app)[0]["moved"] == 1
+    assert (storage / "media" / "public" / "photo.jpg").exists()
+
+
+@pytest.mark.parametrize("case", ["empty volume", "not a container"])
+def test_a_storage_without_a_volume_is_fine_when_nothing_is_at_risk(
+    app, tmp_path, monkeypatch, case
+):
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    if case == "not a container":
+        (uploads / "photo.jpg").write_text("photo")
+    register_storage_move("media", str(uploads), public=True)
+    _mounted(monkeypatch, uploads, throwaway=case != "not a container")
+
+    assert migrate_storage(app)[0]["moved"] == (case == "not a container")
+
+
+def test_two_features_may_take_from_the_same_folder(app, tmp_path):
+    shared = tmp_path / "uploads"
+    shared.mkdir()
+    (shared / "photo.jpg").write_text("photo")
+    register_storage_move("media", str(shared))
+    register_storage_move("careers", str(shared))
+
+    assert [r["moved"] for r in migrate_storage(app)] == [1, 0]
