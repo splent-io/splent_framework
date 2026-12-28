@@ -3,6 +3,7 @@
 import os
 import re
 
+from babel.messages.mofile import read_mo
 from babel.messages.pofile import read_po
 
 import splent_framework.ui as ui
@@ -26,4 +27,11 @@ def test_every_ui_script_label_has_its_spanish():
 
 
 def test_the_catalog_is_compiled():
-    assert os.path.getmtime(MO) >= os.path.getmtime(PO)
+    """By content, since a checkout writes both files in any order."""
+    with open(MO, "rb") as f:
+        compiled = {m.id: m.string for m in read_mo(f) if m.id}
+    with open(PO, "rb") as f:
+        written = {
+            m.id: m.string for m in read_po(f) if m.id and m.string and not m.fuzzy
+        }
+    assert compiled == written
