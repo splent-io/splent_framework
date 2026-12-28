@@ -14,11 +14,12 @@
 # startup (init_feature) and read-only during request handling. Registering
 # the same owner_feature twice overrides (refinement semantics).
 
+import mimetypes
 import os
 import unicodedata
 from urllib.parse import quote
 
-from flask import abort, current_app, send_file
+from flask import abort, current_app, send_file, send_from_directory
 from werkzeug.http import dump_options_header
 
 _resolvers: dict[str, object] = {}
@@ -161,6 +162,48 @@ def send_protected_file(
     response.headers["X-Content-Type-Options"] = "nosniff"
     # Protected bytes must not be stored by any intermediary.
     response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+# What a public file may do in the browser that opens it. The browser gives
+# it the product's own origin, so a type that runs code (HTML, XML, a script)
+# downloads instead of opening, whatever its uploader called it.
+_PUBLIC_INLINE_FAMILIES = ("image/", "audio/", "video/", "font/")
+_PUBLIC_INLINE_TYPES = {"application/pdf", "text/plain"}
+
+# An SVG has to keep its type, or no <img> would draw it. Opened on its own it
+# is a document, and this leaves it its drawing and takes away its scripts.
+_SVG_POLICY = (
+    "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
+    "font-src data:; sandbox"
+)
+
+
+def send_public_file(folder: str, filename: str, max_age: int = 3600):
+    """Send a file anyone may read from ``folder``, uploads included.
+
+    Images, audio, video, fonts, PDF and plain text open in place, an SVG
+    with a policy that runs none of its scripts, and anything else downloads.
+    A name outside the folder, or of no file, answers 404.
+    """
+    guessed, encoding = mimetypes.guess_type(filename)
+    guessed = guessed or ""
+    inline = not encoding and (
+        guessed in _PUBLIC_INLINE_TYPES or guessed.startswith(_PUBLIC_INLINE_FAMILIES)
+    )
+    if inline:
+        response = send_from_directory(folder, filename, max_age=max_age)
+        if guessed == "image/svg+xml":
+            response.headers["Content-Security-Policy"] = _SVG_POLICY
+    else:
+        response = send_from_directory(
+            folder,
+            filename,
+            max_age=max_age,
+            mimetype="application/octet-stream",
+            as_attachment=True,
+        )
+    response.headers["X-Content-Type-Options"] = "nosniff"
     return response
 
 

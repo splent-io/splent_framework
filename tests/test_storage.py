@@ -213,3 +213,50 @@ def test_two_features_may_take_from_the_same_folder(app, tmp_path):
     register_storage_move("careers", str(shared))
 
     assert [r["moved"] for r in migrate_storage(app)] == [1, 0]
+
+
+@pytest.mark.parametrize(
+    "name", ["a.html", "a.htm", "a.xhtml", "a.xml", "a.js", "a.svgz", "a.unknown", "a"]
+)
+def test_a_public_file_that_could_run_code_downloads(app, name):
+    _public(app, name)
+    served = app.test_client().get(f"/files/media/{name}")
+    assert served.status_code == 200 and served.data == b"content"
+    assert served.headers["Content-Disposition"].startswith("attachment")
+    assert served.mimetype == "application/octet-stream"
+    assert served.headers["X-Content-Type-Options"] == "nosniff"
+
+
+def test_a_public_svg_is_an_image_that_runs_nothing(app):
+    _public(app, "logo.SVG")
+    served = app.test_client().get("/files/media/logo.SVG")
+    assert served.mimetype == "image/svg+xml"
+    assert not served.headers["Content-Disposition"].startswith("attachment")
+    policy = served.headers["Content-Security-Policy"]
+    assert "default-src 'none'" in policy and "sandbox" in policy
+    assert "script-src" not in policy and "allow-scripts" not in policy
+
+
+@pytest.mark.parametrize(
+    "name, mimetype",
+    [
+        ("a.png", "image/png"),
+        ("a.pdf", "application/pdf"),
+        ("a.mp4", "video/mp4"),
+        ("a.mp3", "audio/mpeg"),
+        ("a.txt", "text/plain"),
+    ],
+)
+def test_a_public_file_that_runs_nothing_opens_in_place(app, name, mimetype):
+    _public(app, name)
+    served = app.test_client().get(f"/files/media/{name}")
+    assert served.mimetype == mimetype
+    assert not served.headers["Content-Disposition"].startswith("attachment")
+    assert "Content-Security-Policy" not in served.headers
+    assert served.headers["Cache-Control"] == "public, max-age=3600"
+
+
+def _public(app, name):
+    with app.app_context():
+        with open(feature_storage("media").ensure(public=True) + f"/{name}", "wb") as f:
+            f.write(b"content")

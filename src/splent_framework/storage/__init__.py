@@ -43,7 +43,9 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from flask import Blueprint, abort, current_app, has_app_context, send_from_directory
+from flask import Blueprint, abort, current_app, has_app_context
+
+from splent_framework.services.file_access import send_public_file
 
 PUBLIC = "public"
 PRIVATE = "private"
@@ -193,17 +195,16 @@ def feature_storage(name_or_module: str) -> FeatureStorage:
 
 
 def _serve(feature, filename):
-    """A public file of a feature. In production the front's nginx can serve
-    the same folder; this is the app's answer."""
+    """A public file of a feature, with what its type may do in a browser
+    (send_public_file). A front that served the folder itself would have to
+    send the same headers."""
     try:
         storage = feature_storage(feature)
         folder = storage.public_dir
         _inside(folder, filename)
     except ValueError:
         abort(404)
-    response = send_from_directory(folder, filename, max_age=3600)
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    return response
+    return send_public_file(folder, filename)
 
 
 # ── Where the files were ────────────────────────────────────────────────
