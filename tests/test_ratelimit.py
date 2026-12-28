@@ -649,3 +649,68 @@ def test_the_address_is_the_peer_never_a_forwarded_header(app):
     ):
         assert client_ip() == "198.51.100.7"
     assert client_ip() == "unknown"
+
+
+# ── Calls that arrive together ──────────────────────────────────────────
+
+
+def _everyone_sees_room(monkeypatch):
+    """Every call has looked at the budget before any of them counted."""
+    monkeypatch.setattr(SharedThrottle, "retry_after", lambda self, key, now=None: 0)
+
+
+def test_taking_counts_up_to_the_budget_and_then_says_how_long_to_wait(engine, store):
+    throttle = shared(store)
+    assert [throttle.take(KEY, now=100.0 + at) for at in range(5)] == [0, 0, 0, 57, 56]
+    assert len(_rows(engine)) == 3
+    assert throttle.take(KEY, now=161.0) == 0
+
+
+def test_calls_that_all_saw_room_do_not_all_pass(engine, store, monkeypatch):
+    _everyone_sees_room(monkeypatch)
+    throttle = shared(store)
+    waits = [throttle.take(KEY, now=100.0) for _ in range(6)]
+    assert waits == [0, 0, 0, 60, 60, 60]
+    assert len(_rows(engine)) == 3
+
+
+def test_a_limited_view_and_a_form_hold_against_them_too(app, store, monkeypatch):
+    from splent_framework.guard import form_guard
+
+    _everyone_sees_room(monkeypatch)
+    view = rate_limited(shared(store), answer=lambda wait: "wait")(lambda: "sent")
+    guard = form_guard("race", "tests", per_address=3)
+    guard.throttle._store = store
+    with app.test_request_context("/", method="POST"):
+        sent = [view() for _ in range(5)]
+        refused = [guard.check() for _ in range(5)]
+    assert [getattr(answer, "data", answer) for answer in sent].count(b"sent") == 3
+    assert [r is None for r in refused] == [True] * 3 + [False] * 2
+
+
+def test_the_process_counter_gives_each_slot_once():
+    import threading
+
+    counter = SlidingWindowThrottle(max_attempts=3, window_seconds=60)
+    together, waits = threading.Barrier(12), []
+
+    def call():
+        together.wait()
+        waits.append(counter.take(KEY))
+
+    threads = [threading.Thread(target=call) for _ in range(12)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert waits.count(0) == 3
+
+
+def test_taking_without_a_budget_counts_nothing(engine, store):
+    assert shared(store, max_attempts=0).take(KEY) == 0
+    assert _rows(engine) == []
+
+
+def test_taking_with_the_table_missing_counts_in_the_process():
+    throttle = shared(DatabaseThrottleStore(_engine(False), SECRET, TABLE), 2)
+    assert [throttle.take(KEY, now=100.0) for _ in range(3)] == [0, 0, 60]

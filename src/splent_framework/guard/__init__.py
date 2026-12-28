@@ -84,10 +84,9 @@ class FormGuard:
         ``extra`` goes to the listeners with the fields (a comment's post)."""
         address = client_ip()
         self.throttle.max_attempts = self._budget()
-        wait = self.throttle.retry_after(address)
+        wait = self.throttle.take(address)
         if wait:
             return Refused(RATE_LIMITED, wait)
-        self.throttle.record(address)
         posted = request.form if posted is None else posted
         answers = self.signal.send(None, form=posted, remoteip=address, **extra)
         if any(value is False for _listener, value in answers):

@@ -9,8 +9,11 @@ This is that budget, once, for every feature.
 
 - ``retry_after(key)``: 0 while the key is under budget, otherwise the
   seconds until it is again.
+- ``take(key)``: count one event when the key is under budget and answer 0,
+  or answer the seconds to wait and count nothing. For what is counted
+  every time: calls that arrive together do not all see the same free slot.
 - ``record(key)``: one event (``record_failure`` is the same, the name a
-  login reads best with).
+  login reads best with), for what is only counted once it went wrong.
 - ``clear(key)``: forget the key's events (a login that succeeded).
 - ``state(key)``: how many events count now and when the oldest leaves,
   for the ``RateLimit`` headers.
@@ -198,8 +201,21 @@ class SlidingWindowThrottle:
                 return 0
             # A slot frees when enough events have left the window to bring
             # the count under budget; rounded up, never past the window.
-            freeing = recent[len(recent) - self.max_attempts]
-            return max(1, math.ceil(self.window_seconds - (now - freeing)))
+            return self._wait(recent, now)
+
+    def _wait(self, recent: list[float], now: float) -> int:
+        freeing = recent[len(recent) - self.max_attempts]
+        return max(1, math.ceil(self.window_seconds - (now - freeing)))
+
+    def take(self, key: str, now: float | None = None) -> int:
+        """Count one event and answer 0, or the seconds to wait."""
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            recent = self._recent(key, now)
+            if len(recent) >= self.max_attempts:
+                return self._wait(recent, now)
+            self._add(key, now)
+            return 0
 
     def state(self, key: str, now: float | None = None) -> tuple[int, int]:
         """(events that count, seconds until the oldest of them leaves)."""
@@ -213,13 +229,16 @@ class SlidingWindowThrottle:
     def record(self, key: str, now: float | None = None) -> None:
         now = time.monotonic() if now is None else now
         with self._lock:
-            self._sweep(now)
-            recent = self._recent(key, now)
-            recent.append(now)
-            self._events[key] = recent
-            self._events.move_to_end(key)
-            while len(self._events) > self.max_keys:
-                self._events.popitem(last=False)
+            self._add(key, now)
+
+    def _add(self, key: str, now: float) -> None:
+        self._sweep(now)
+        recent = self._recent(key, now)
+        recent.append(now)
+        self._events[key] = recent
+        self._events.move_to_end(key)
+        while len(self._events) > self.max_keys:
+            self._events.popitem(last=False)
 
     record_failure = record
 
@@ -258,9 +277,12 @@ class DatabaseThrottleStore:
         message = f"{namespace}\x00{key}".encode("utf-8", "replace")
         return hmac.new(self._secret, message, hashlib.sha256).hexdigest()
 
-    def live_expiries(self, bucket: str, now: float, limit: int) -> list[int]:
+    def live_expiries(
+        self, bucket: str, now: float, limit: int, before: int | None = None
+    ) -> list[int]:
         """When the newest ``limit`` live events of a bucket expire, newest
-        first: one indexed range read of at most ``limit`` rows."""
+        first: one indexed range read of at most ``limit`` rows. With
+        ``before``, only of the events counted before that one."""
         table = self.table
         query = (
             sa.select(table.c.expires_at)
@@ -268,15 +290,24 @@ class DatabaseThrottleStore:
             .order_by(table.c.expires_at.desc())
             .limit(limit)
         )
+        if before is not None:
+            query = query.where(table.c.id < before)
         with self.engine.connect() as connection:
             return [row[0] for row in connection.execute(query)]
 
-    def add(self, bucket: str, expires_at: int, now: float) -> None:
+    def add(self, bucket: str, expires_at: int, now: float) -> int:
+        """Keep one event, and answer its id."""
         with self.engine.begin() as connection:
-            connection.execute(
+            result = connection.execute(
                 self.table.insert().values(bucket=bucket, expires_at=expires_at)
             )
+            event = result.inserted_primary_key[0]
         self.purge_expired(now)
+        return event
+
+    def remove(self, event: int) -> None:
+        with self.engine.begin() as connection:
+            connection.execute(self.table.delete().where(self.table.c.id == event))
 
     def _delete_batches(self, condition) -> int:
         table, removed = self.table, 0
@@ -411,12 +442,46 @@ class SharedThrottle:
             if expiries is not None:
                 if len(expiries) < self.max_attempts:
                     return 0
-                # The newest max_attempts events, newest first: when the last
-                # of them expires the bucket is under budget again. Held to
-                # the window in case another worker's clock runs ahead.
-                wait = math.ceil(expiries[-1] - now)
-                return max(1, min(wait, self.window_seconds))
+                return self._wait(expiries, now)
         return self._memory.retry_after(key, now)
+
+    def _wait(self, expiries: list[int], now: float) -> int:
+        # The newest max_attempts events, newest first: when the last of them
+        # expires the bucket is under budget again. Held to the window in
+        # case another worker's clock runs ahead.
+        return max(1, min(math.ceil(expiries[-1] - now), self.window_seconds))
+
+    def take(self, key: str, now: float | None = None) -> int:
+        """Count one event and answer 0, or, past the budget, the seconds to
+        wait, counting nothing.
+
+        Calls that arrive together all see the same free slot, so each
+        counts itself first and stays only if the budget had room for it
+        after the ones counted before.
+        """
+        if self.max_attempts <= 0:
+            return 0
+        now = time.time() if now is None else now
+        wait = self.retry_after(key, now)
+        if wait:
+            return wait
+        store = self._database()
+        if store is not None:
+            bucket = store.digest(self.namespace, key)
+            try:
+                event = store.add(bucket, math.floor(now + self.window_seconds), now)
+                ahead = store.live_expiries(
+                    bucket, now, self.max_attempts, before=event
+                )
+                if len(ahead) >= self.max_attempts:
+                    store.remove(event)
+                    wait = self._wait(ahead, now)
+            except SQLAlchemyError as error:
+                _warn_fallback(error, store.table.name)
+            else:
+                _database_answered(store.table.name)
+                return wait
+        return self._memory.take(key, now)
 
     def state(self, key: str, now: float | None = None) -> tuple[int, int]:
         """(events that count, at most max_attempts; seconds until the
@@ -532,12 +597,11 @@ def rate_limited(
         @wraps(view)
         def wrapped(*args, **kwargs):
             who = key()
-            wait = throttle.retry_after(who)
+            wait = throttle.take(who)
             if wait:
                 if answer is not None:
                     return answer(wait)
                 raise too_many_requests(wait)
-            throttle.record(who)
             response = current_app.make_response(view(*args, **kwargs))
             if headers:
                 response.headers.update(ratelimit_headers(throttle, who))
