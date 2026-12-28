@@ -1,6 +1,6 @@
 # SPLENT Framework
 
-Core library for building modular, feature-driven Flask applications using Software Product Line principles.
+Core library for building modular, feature-driven web applications using Software Product Line principles.
 
 ## Quick start
 
