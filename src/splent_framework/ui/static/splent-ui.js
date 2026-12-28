@@ -26,7 +26,8 @@
 // to this site that changes something, a plain object as the body sent as
 // JSON, and JSON asked for. SPLENT.json(url, options) answers the body, or
 // throws an Error whose message is the server's own words (a problem's
-// detail or title, an error or message field), else a general one.
+// detail or title, an error or message field), else a general one. An
+// answer that is not JSON, such as the login page, throws too.
 //
 // SPLENT.notify(text, tone) shows a notice in the corner that a screen
 // reader reads too, gone after a few seconds or when closed. tone is
@@ -308,12 +309,16 @@
             throw new Error(TEXT.failed);
         }
         let body = null;
+        let readable = true;
         try {
-            body = await response.json();
+            const text = await response.text();
+            if (text.trim()) body = JSON.parse(text);
         } catch (error) {
-            body = null;
+            readable = false;
         }
-        if (!response.ok) {
+        // A page where JSON was asked for, such as the login a call is sent
+        // to once the session ends, is not an answer to the call.
+        if (!response.ok || !readable) {
             const failure = new Error(messageOf(body) || TEXT.failed);
             failure.status = response.status;
             failure.body = body;
