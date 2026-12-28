@@ -5,7 +5,15 @@ from datetime import date, datetime, timezone
 
 from flask import Flask, render_template_string
 
-from splent_framework.dates import format_date, format_datetime, time_tag
+import pytest
+
+from splent_framework.dates import (
+    format_date,
+    format_datetime,
+    from_field,
+    time_tag,
+    to_field,
+)
 from splent_framework.managers.jinja_manager import JinjaManager
 from splent_framework.managers.locale_manager import LocaleManager
 
@@ -82,3 +90,40 @@ def test_the_filters_are_registered():
     assert first == "Oct 21, 2026"
     assert second == "Oct 21, 2026, 10:47 AM"
     assert third.startswith("<time ") and ">Oct 21, 2026, 10:47 AM</time>" in third
+
+
+class TestAFieldOfAForm:
+    """A datetime-local field sends the time on the wall, with no zone."""
+
+    @pytest.fixture(autouse=True)
+    def madrid(self):
+        app = make_app()
+        app.config["TIMEZONE"] = "Europe/Madrid"
+        JinjaManager(app)
+        with app.test_request_context("/"):
+            yield
+
+    @pytest.mark.parametrize(
+        "typed, kept",
+        [
+            ("2026-01-10T10:00", datetime(2026, 1, 10, 9)),
+            ("2026-07-10T10:00", datetime(2026, 7, 10, 8)),
+            ("2026-07-10T00:30", datetime(2026, 7, 9, 22, 30)),
+        ],
+    )
+    def test_it_is_kept_in_utc_and_comes_back_the_same(self, typed, kept):
+        assert from_field(typed) == kept
+        assert to_field(kept) == typed
+        assert render_template_string("{{ v | datetime_field }}", v=kept) == typed
+
+    @pytest.mark.parametrize("empty", ["", "  ", None])
+    def test_a_field_left_empty_is_none(self, empty):
+        assert from_field(empty) is None
+        assert to_field(None) == ""
+
+    @pytest.mark.parametrize(
+        "text", ["tomorrow", "2026-13-01T10:00", "0001-01-01T00:00+05:00"]
+    )
+    def test_what_is_not_a_moment_is_refused(self, text):
+        with pytest.raises(ValueError):
+            from_field(text)

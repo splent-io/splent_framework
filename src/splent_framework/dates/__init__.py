@@ -11,6 +11,16 @@ apart; a naive datetime is read as UTC):
 
 time_tag writes the machine-readable instant in datetime and the full date
 and time in title, which shows on hover; with_time=True shows the time too.
+A form asks for a moment with ``<input type="datetime-local">``, which sends
+the time on the reader's wall and no zone. ``from_field`` turns what it sent
+into the naive UTC a column keeps, and the ``datetime_field`` filter writes
+the column back into the field:
+
+    <input type="datetime-local" name="closes_at"
+           value="{{ survey.closes_at | datetime_field }}">
+
+    survey.closes_at = from_field(request.form.get("closes_at"))
+
 An empty value gives "". Outside an app with Babel (a script, a test without
 the locale manager) the same patterns are written in English.
 """
@@ -21,6 +31,8 @@ from datetime import date, datetime, timezone
 
 from flask import current_app, has_app_context
 from markupsafe import Markup, escape
+
+from splent_framework.site import site_timezone
 
 #: The skeleton of the day (CLDR), which Babel orders and spells for each
 #: language; the time is the language's short one, 12 or 24 hours.
@@ -95,3 +107,29 @@ def time_tag(value, with_time: bool = False) -> Markup:
     return Markup('<time datetime="{}" title="{}">{}</time>').format(
         machine, escape(_full(value)), text
     )
+
+
+def from_field(text: str | None) -> datetime | None:
+    """What a datetime-local field sent, the site's wall clock, as naive UTC.
+
+    None for a field left empty, and ValueError for what is not a moment: a
+    browser sends none, and taking it for "now" would publish at once what
+    was to wait.
+    """
+    text = (text or "").strip()
+    if not text:
+        return None
+    moment = datetime.fromisoformat(text)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=site_timezone())
+    try:
+        return moment.astimezone(timezone.utc).replace(tzinfo=None)
+    except OverflowError as exc:
+        raise ValueError(f"{text!r} is out of the calendar") from exc
+
+
+def to_field(value: datetime | None) -> str:
+    """``value``, naive UTC, as a datetime-local field takes it."""
+    if not value:
+        return ""
+    return _as_utc(value).astimezone(site_timezone()).strftime("%Y-%m-%dT%H:%M")
