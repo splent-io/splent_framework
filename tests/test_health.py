@@ -165,6 +165,38 @@ def test_a_hung_check_answers_503_in_time_and_does_not_pile_up(tmp_path):
     release.set()
 
 
+def test_probes_that_arrive_together_share_the_answer(tmp_path):
+    """The container's healthcheck and a monitor may ask at once. The second
+    was told the app was not ready, and a deployment could roll back on it."""
+    app = _app(tmp_path, with_db=False, **{READY_TIMEOUT_KEY: "5"})
+    running, release = threading.Event(), threading.Event()
+    calls, answers = [], []
+
+    def slow():
+        calls.append(1)
+        running.set()
+        return release.wait(5)
+
+    register_readiness_check("slow", slow, app)
+    HealthManager.init_app(app)
+
+    def probe():
+        answers.append(_get(app, "/readyz").status_code)
+
+    first = threading.Thread(target=probe)
+    second = threading.Thread(target=probe)
+    first.start()
+    assert running.wait(5)
+    second.start()
+    second.join(0.1)
+    release.set()
+    first.join(5)
+    second.join(5)
+
+    assert answers == [200, 200]
+    assert len(calls) == 1
+
+
 def test_only_get_and_head(tmp_path):
     app = _app(tmp_path)
     HealthManager.init_app(app)

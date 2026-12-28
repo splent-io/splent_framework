@@ -33,8 +33,9 @@ service in ``init_feature``::
 A check is ready when it returns anything but False and raises nothing.
 The checks run in an app context, in a thread of their own, and a probe
 that has not finished in ``SPLENT_READY_TIMEOUT`` seconds (3 by default)
-answers 503. While a slow check is still running, the next probes answer
-503 at once instead of piling up more threads on the same hung service.
+answers 503. Probes that arrive together share one run of the checks and
+its answer. Once a run is past its time, the next probes answer 503 at once
+instead of piling up more threads on the same hung service.
 
 Whoever probes (the container's healthcheck, autodeploy, an outside
 monitor) learns only yes or no. A feature that wants to know which check
@@ -74,6 +75,7 @@ import json
 import logging
 import os
 import threading
+import time
 
 logger = logging.getLogger(__name__)
 
@@ -241,6 +243,41 @@ def product_version() -> dict | None:
     return {"product": product, "version": str(version)}
 
 
+class _Run:
+    """One run of the checks, in a thread of its own, that any number of
+    probes can wait for."""
+
+    def __init__(self, app):
+        self.app = app
+        self.started = time.monotonic()
+        self.finished, self.failed = [], []
+        self.outcome = None
+        self._thread = threading.Thread(
+            target=self._check, name="splent-readyz", daemon=True
+        )
+        self._thread.start()
+
+    def _check(self):
+        self.outcome = run_readiness_checks(self.app, self.finished, self.failed)
+
+    @property
+    def is_running(self) -> bool:
+        return self._thread.is_alive()
+
+    def wait(self, timeout: float) -> list[str]:
+        """The checks that failed, those without an answer ``timeout``
+        seconds after the run began included."""
+        self._thread.join(max(self.started + timeout - time.monotonic(), 0))
+        if self.outcome is not None:
+            return self.outcome
+        if self.is_running:
+            logger.warning(
+                "Readiness probe: the checks did not finish in %ss.", timeout
+            )
+        unfinished = [n for n in readiness_checks(self.app) if n not in self.finished]
+        return [*self.failed, *unfinished]
+
+
 class HealthMiddleware:
     """Answers the probes and ``/version`` before the request reaches Flask."""
 
@@ -261,7 +298,8 @@ class HealthMiddleware:
         self.timeout = timeout
         self.version_path = version_path if version else None
         self._version_body = json.dumps(version).encode() if version else b""
-        self._running = threading.Lock()
+        self._run = None
+        self._starting = threading.Lock()
 
     def __call__(self, environ, start_response):
         path = environ.get("PATH_INFO") or "/"
@@ -276,33 +314,15 @@ class HealthMiddleware:
         return self.wsgi_app(environ, start_response)
 
     def ready(self) -> bool:
-        if not self._running.acquire(blocking=False):
-            logger.warning("Readiness probe: the previous one is still running.")
-            return False
-        outcome = {}
-        finished, failed = [], []
-
-        def run():
-            try:
-                outcome["failed"] = run_readiness_checks(self.app, finished, failed)
-            finally:
-                self._running.release()
-
-        worker = threading.Thread(target=run, name="splent-readyz", daemon=True)
-        worker.start()
-        worker.join(self.timeout)
-        if worker.is_alive() or "failed" not in outcome:
-            if worker.is_alive():
-                logger.warning(
-                    "Readiness probe: the checks did not finish in %ss.", self.timeout
-                )
-            unfinished = [
-                name for name in readiness_checks(self.app) if name not in finished
-            ]
-            tell_readiness_listeners(self.app, [*failed, *unfinished])
-            return False
-        tell_readiness_listeners(self.app, outcome["failed"])
-        return not outcome["failed"]
+        with self._starting:
+            mine = self._run is None or not self._run.is_running
+            if mine:
+                self._run = _Run(self.app)
+            run = self._run
+        failed = run.wait(self.timeout)
+        if mine:
+            tell_readiness_listeners(self.app, failed)
+        return run.outcome is not None and not failed
 
     @staticmethod
     def _answer(environ, start_response, ok, body=None):
