@@ -35,6 +35,9 @@ BUILD_ONLY_PATTERNS = (
 # output. Dotfiles (.eslintrc, .env, .babelrc) are refused by name below.
 BUILD_ONLY_DIRS = ("node_modules",)
 
+# On a screen a group put behind its decorators, the group.
+_GROUP_ATTR = "splent_route_group"
+
 
 def is_build_only(filename: str) -> bool:
     """Whether an asset path names a file that exists only to build assets.
@@ -81,6 +84,52 @@ def create_blueprint(import_name: str, **kwargs) -> "BaseBlueprint":
     return BaseBlueprint(short, import_name, **kwargs)
 
 
+class RouteGroup:
+    """Screens of a blueprint that share a path and the decorators that guard
+    them. Made by :meth:`BaseBlueprint.group`."""
+
+    def __init__(self, blueprint, path, decorators):
+        self.blueprint = blueprint
+        self.path = path.rstrip("/")
+        self.decorators = decorators
+
+    def route(self, rule: str, **options):
+        """Like the blueprint's ``route``, under the group's path and behind
+        its decorators. ``rule`` is ``""`` for the path itself."""
+
+        def decorator(view):
+            guarded = self._guard(view)
+            endpoint = options.pop("endpoint", None) or view.__name__
+            self.blueprint.add_url_rule(self.path + rule, endpoint, guarded, **options)
+            return guarded
+
+        return decorator
+
+    def get(self, rule: str, **options):
+        return self.route(rule, methods=["GET"], **options)
+
+    def post(self, rule: str, **options):
+        return self.route(rule, methods=["POST"], **options)
+
+    def _guard(self, view):
+        if getattr(view, _GROUP_ATTR, None) is self:
+            return view  # a second address of a screen already behind them
+        guarded = view
+        for decorate in reversed(self.decorators):
+            inner, guarded = guarded, decorate(guarded)
+            if guarded is not inner and not hasattr(guarded, "__wrapped__"):
+                name = getattr(decorate, "__name__", decorate)
+                raise TypeError(
+                    f"{name} does not work as a decorator of {view.__name__}, in "
+                    f"the group {self.path}: it did not return the screen "
+                    "wrapped. Call it if it takes arguments, as in "
+                    "role_required('admin'), or write it with functools.wraps."
+                )
+        if guarded is not view:
+            setattr(guarded, _GROUP_ATTR, self)
+        return guarded
+
+
 class BaseBlueprint(Blueprint):
     def __init__(
         self,
@@ -123,6 +172,23 @@ class BaseBlueprint(Blueprint):
             self.template_folder = os.path.join(self.feature_code_path, "templates")
 
         self.add_asset_routes()
+
+    def group(self, path: str, *decorators) -> RouteGroup:
+        """Screens under ``path``, all behind ``decorators``.
+
+        Any decorator of a view works, and they run in the order given::
+
+            admin = notes_bp.group("/admin/notes", role_required(*PANEL_ROLES))
+
+            @admin.get("")
+            def admin_index(): ...
+
+            @admin.route("/new", methods=["GET", "POST"])
+            def admin_new(): ...
+
+        The endpoints keep their names, ``notes.admin_index``.
+        """
+        return RouteGroup(self, path, decorators)
 
     def add_asset_routes(self):
         assets_folder = os.path.join(self.feature_code_path, "assets")
