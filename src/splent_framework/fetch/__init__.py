@@ -116,6 +116,9 @@ def check(url: str, allowed_hosts) -> Target:
     path = parsed.path or "/"
     if parsed.query:
         path = f"{path}?{parsed.query}"
+    # As a browser does with an address that is typed or pasted: accents and
+    # spaces are encoded, and what was encoded already stays as it is.
+    path = urllib_parse.quote(path, safe="/%:=&?~#+!$,;'@()*[]")
     return Target(parsed.scheme, host, port, path, addresses[0])
 
 

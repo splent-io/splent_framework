@@ -93,6 +93,21 @@ def test_an_allowed_public_host_passes_with_its_address():
     assert target.address == PUBLIC
 
 
+@pytest.mark.parametrize(
+    "written, sent",
+    [
+        ("/año/diseño.uvl", "/a%C3%B1o/dise%C3%B1o.uvl"),
+        ("/my model.uvl?tag=canción", "/my%20model.uvl?tag=canci%C3%B3n"),
+        ("/a%C3%B1o.uvl?a=1&b=x%2Fy", "/a%C3%B1o.uvl?a=1&b=x%2Fy"),
+        ("/@acme/(x)*,;'!$+~[1]:=", "/@acme/(x)*,;'!$+~[1]:="),
+    ],
+)
+def test_an_address_with_accents_or_spaces_is_sent_encoded(written, sent):
+    """http.client refused it with an UnicodeEncodeError, a 500."""
+    with _resolving_to(PUBLIC):
+        assert safe_fetch.check(f"https://{HOSTS[1]}{written}", HOSTS).path == sent
+
+
 def test_a_host_that_does_not_resolve_is_refused():
     with (
         patch.object(safe_fetch.socket, "getaddrinfo", side_effect=socket.gaierror),
