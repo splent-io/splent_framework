@@ -24,8 +24,9 @@ the testing configuration uses.
 
 import logging
 
-from flask import Blueprint, current_app, has_app_context
-from flask_wtf.csrf import CSRFProtect
+from flask import Blueprint, current_app, g, has_app_context, request
+from flask_wtf.csrf import CSRFProtect, validate_csrf
+from wtforms import ValidationError
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +41,31 @@ def _view_identifier(view):
     if isinstance(view, (Blueprint, str)):
         return view
     return ".".join((view.__module__, view.__name__))
+
+
+class _Protect(CSRFProtect):
+    """Flask-WTF's check, for the forms of a page that sends no Referer too.
+
+    Over HTTPS Flask-WTF asks for the token and for a Referer of the same
+    site. A page whose address is a secret (the link that resets a password)
+    sends ``Referrer-Policy: no-referrer``, so its own form was refused. The
+    browser says where a request comes from in ``Sec-Fetch-Site`` as well,
+    which no page can write: when it says this very site, the token is
+    enough. A Referer that does come is checked as ever.
+    """
+
+    def protect(self):
+        own_page = request.headers.get("Sec-Fetch-Site") == "same-origin"
+        if request.referrer or not own_page:
+            return super().protect()
+        if request.method not in current_app.config["WTF_CSRF_METHODS"]:
+            return
+        try:
+            validate_csrf(self._get_csrf_token())
+        except ValidationError as exc:
+            logger.info(exc.args[0])
+            self._error_response(exc.args[0])
+        g.csrf_valid = True
 
 
 class CSRFManager:
@@ -59,9 +85,12 @@ class CSRFManager:
         """Create this app's CSRFProtect, unbound, if the check is on."""
         if not app.config.get("WTF_CSRF_ENABLED", True):
             return None
+        # A form is good for as long as its session. Flask-WTF's hour turned
+        # away whoever took longer to write, and what they wrote was lost.
+        app.config.setdefault("WTF_CSRF_TIME_LIMIT", None)
         csrf = app.extensions.get("splent_csrf")
         if csrf is None:
-            csrf = CSRFProtect()
+            csrf = _Protect()
             app.extensions["splent_csrf"] = csrf
         for view in _pending_exemptions:
             csrf.exempt(view)

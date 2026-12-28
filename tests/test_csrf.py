@@ -104,3 +104,65 @@ def test_the_testing_configuration_can_turn_it_off():
     a token to post a form."""
     app = make_app(enabled=False)
     assert app.test_client().post("/delete-everything").status_code == 200
+
+
+class TestOverHttps:
+    """Flask-WTF asks for a Referer there, and a page with a secret in its
+    address sends none: its own form was refused."""
+
+    def _post(self, token=True, **headers):
+        client = make_app().test_client()
+        here = {"base_url": "https://shop.example"}
+        value = client.get("/token", **here).get_data(as_text=True)
+        return client.post(
+            "/delete-everything",
+            data={"csrf_token": value if token else "forged"},
+            headers={name.replace("_", "-"): v for name, v in headers.items()},
+            **here,
+        ).status_code
+
+    def test_a_page_of_this_site_without_a_referer_goes_through(self):
+        assert self._post(Sec_Fetch_Site="same-origin") == 200
+
+    def test_it_still_needs_the_token(self):
+        assert self._post(token=False, Sec_Fetch_Site="same-origin") == 400
+
+    @pytest.mark.parametrize("site", ["cross-site", "same-site", "none"])
+    def test_any_other_origin_is_refused(self, site):
+        assert self._post(Sec_Fetch_Site=site) == 400
+
+    def test_nothing_that_says_where_it_comes_from_is_refused(self):
+        assert self._post() == 400
+
+    def test_a_referer_is_checked_as_ever(self):
+        own, other = "https://shop.example/form", "https://evil.example/"
+        assert self._post(Referer=own) == 200
+        assert self._post(Referer=other, Sec_Fetch_Site="same-origin") == 400
+
+
+class TestHowLongAFormLasts:
+    def _after_two_hours(self, monkeypatch, **config):
+        import itsdangerous.timed
+
+        app = Flask(__name__)
+        app.config.update(SECRET_KEY="test", **config)
+        app.add_url_rule("/save", "save", lambda: "saved", methods=["POST"])
+
+        @app.route("/form")
+        def form():
+            from flask_wtf.csrf import generate_csrf
+
+            return generate_csrf()
+
+        CSRFManager(app)
+        client = app.test_client()
+        token = client.get("/form").get_data(as_text=True)
+        now = itsdangerous.timed.time.time()
+        monkeypatch.setattr(itsdangerous.timed.time, "time", lambda: now + 7200)
+        return client.post("/save", data={"csrf_token": token}).status_code
+
+    def test_as_long_as_its_session(self, monkeypatch):
+        assert self._after_two_hours(monkeypatch) == 200
+
+    def test_or_what_the_product_says(self, monkeypatch):
+        assert self._after_two_hours(monkeypatch, WTF_CSRF_TIME_LIMIT=3600) == 400
