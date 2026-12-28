@@ -132,6 +132,15 @@ def _stored_values() -> dict:
     return values
 
 
+def forget_stored_settings() -> None:
+    """Read the store again the next time this request asks. Whoever writes
+    to it calls this, so that a page drawn after a save shows it."""
+    from flask import g, has_request_context
+
+    if has_request_context():
+        g.pop("_splent_settings", None)
+
+
 def stored_value(feature: str, field_key: str):
     """What the panel stored for one field, raw, or None."""
     return _stored_values().get(setting_key(feature, field_key))
