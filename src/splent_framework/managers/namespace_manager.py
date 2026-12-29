@@ -44,18 +44,18 @@ class NamespaceManager:
             features_dir = os.path.join(
                 working_dir, product_folder(os.environ["SPLENT_APP"]), "features"
             )
-            NamespaceManager._add_declared_features(
-                features_dir,
-                refs,
+            resolver = (
                 FeatureLinkResolver.for_app(app)
                 if app is not None
-                else FeatureLinkResolver(),
+                else FeatureLinkResolver()
             )
+            NamespaceManager._add_declared_features(features_dir, refs, resolver)
+            refs = [resolver.locate(features_dir, ref) for ref in refs]
 
         # Always try to import the namespace packages. In production,
         # pip-installed features make splent_io available without any
         # workspace directories.
-        orgs = list(dict.fromkeys(ref.org_safe for ref in refs)) or ["splent_io"]
+        orgs = list(dict.fromkeys(ref.namespace for ref in refs)) or ["splent_io"]
         NamespaceManager._import_namespaces(orgs)
 
     # ------------------------------------------------------------------
@@ -106,12 +106,12 @@ class NamespaceManager:
         for ref in refs:
             try:
                 feature_dir = resolver.resolve(features_dir, ref)
-                src_root, _, _ = validator.validate(feature_dir, ref)
+                src_root, namespace_dir, _ = validator.validate(feature_dir, ref)
             except FeatureError:
                 # Pip-installed, as in a production image.
                 continue
             list_once(src_root)
-            list_once(os.path.join(src_root, ref.org_safe))
+            list_once(namespace_dir)
             if src_root not in sys.path:
                 sys.path.insert(0, src_root)
                 logger.debug("Declared feature src added: %s", src_root)

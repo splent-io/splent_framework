@@ -21,11 +21,15 @@ import logging
 import os
 import sys
 import types
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from flask import Blueprint
 
 from splent_framework.configuration import layers
+from splent_framework.utils.feature_package import (
+    installed_namespace,
+    source_namespace,
+)
 from splent_framework.utils.pyproject_reader import strip_source
 
 logger = logging.getLogger(__name__)
@@ -53,13 +57,34 @@ class FeatureRef:
     """Immutable reference to a feature package."""
 
     org: str  # original org slug        (e.g. "splent-io")
-    org_safe: str  # Python-safe org namespace (e.g. "splent_io")
+    org_safe: str  # the org as a folder name (e.g. "splent_io")
     name: str  # feature package name      (e.g. "splent_feature_auth")
     version: str | None  # declared version       (e.g. "v1.0.0"), or None if absent
+    # The package the code is in, when it is not the org's: a fork keeps the
+    # original's (utils/feature_package.py). Set by located().
+    package: str | None = None
+
+    @property
+    def namespace(self) -> str:
+        """The package that holds the feature's code."""
+        return self.package or self.org_safe
 
     def import_name(self) -> str:
         """Fully qualified Python import name, e.g. 'splent_io.splent_feature_auth'."""
-        return f"{self.org_safe}.{self.name}"
+        return f"{self.namespace}.{self.name}"
+
+    def located(self, feature_dir: str | None) -> "FeatureRef":
+        """This reference with the namespace its code has, read from
+        ``feature_dir`` or, without one, from what is installed.
+
+        Unchanged when the code is not found or already is in the org's.
+        """
+        found = (
+            source_namespace(feature_dir, self.name, self.org_safe)
+            if feature_dir
+            else None
+        ) or installed_namespace(self.name, self.org_safe)
+        return replace(self, package=None if found == self.org_safe else found)
 
 
 # ---------------------------------------------------------------------------
@@ -179,6 +204,15 @@ class FeatureLinkResolver:
 
     # ------------------------------------------------------------------
 
+    def locate(self, features_dir: str, ref: FeatureRef) -> FeatureRef:
+        """``ref`` with the namespace its code has (:meth:`FeatureRef.located`),
+        in the product's copy or, without one, as installed."""
+        try:
+            feature_dir = self.resolve(features_dir, ref)
+        except FeatureError:
+            feature_dir = None
+        return ref.located(feature_dir)
+
     def _expected_path(self, features_dir: str, ref: FeatureRef) -> str:
         if ref.version:
             return os.path.join(features_dir, ref.org_safe, f"{ref.name}@{ref.version}")
@@ -232,8 +266,10 @@ class FeatureStructureValidator:
 
         <feature_dir>/
         └── src/
-            └── <org_safe>/
+            └── <namespace>/
                 └── <name>/
+
+    The namespace is the org's, or the original's in a fork.
     """
 
     def validate(self, feature_dir: str, ref: FeatureRef) -> tuple[str, str, str]:
@@ -242,7 +278,8 @@ class FeatureStructureValidator:
         Raises FeatureError if any expected directory is missing.
         """
         src_root = os.path.join(feature_dir, "src")
-        org_ns_dir = os.path.join(src_root, ref.org_safe)
+        namespace = source_namespace(feature_dir, ref.name, ref.org_safe)
+        org_ns_dir = os.path.join(src_root, namespace or ref.org_safe)
         pkg_dir = os.path.join(org_ns_dir, ref.name)
 
         if not os.path.isdir(src_root):
@@ -264,7 +301,7 @@ class FeatureImporter:
     """Handle all importlib operations for a feature package."""
 
     def add_to_syspath(self, src_root: str, org_dir: str | None = None) -> None:
-        """Insert src_root into sys.path so 'import org_safe.feature_name' works.
+        """Insert src_root into sys.path so 'import namespace.feature_name' works.
 
         It and its org folder ORG_DIR are listed once (utils.listed_once).
         """
@@ -917,6 +954,7 @@ class FeatureLoader:
         a direct import, which works because pip already placed the package
         in site-packages.
         """
+        ref = self._resolver.locate(self._features_dir, ref)
         feature_dir = None
         local_error = None
         try:

@@ -192,7 +192,7 @@ class FeatureManager:
             )
             loaded: list[tuple[str, FeatureRef]] = []
             for entry in ordered:
-                ref = self._parser.parse(entry)
+                ref = self._located(product_dir, entry)
                 loader.load(ref)
                 loaded.append((entry, ref))
 
@@ -417,6 +417,12 @@ class FeatureManager:
         self._app.extensions[schedule.DECLARED] = declared
         self._app.extensions[schedule.DECLARED_BY_PRODUCT] = product
 
+    def _located(self, product_dir: str, entry: str) -> FeatureRef:
+        """The entry's reference, with the namespace its code has."""
+        return FeatureLinkResolver.for_app(self._app).locate(
+            os.path.join(product_dir, "features"), self._parser.parse(entry)
+        )
+
     def _read_contracts(self, product_dir: str, entries: list[str]) -> "_Contracts":
         """Each feature's ``(extensible_raw, refinement_raw)``, read once.
 
@@ -477,7 +483,7 @@ class FeatureManager:
         errors: list[str] = []
 
         for entry in ordered:
-            ref = self._parser.parse(entry)
+            ref = self._located(product_dir, entry)
             known_features.add(ref.name)
             refs[ref.name] = ref
 

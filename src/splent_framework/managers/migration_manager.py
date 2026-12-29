@@ -102,6 +102,11 @@ class MigrationManager:
             base_name = base_name.split("/")[-1]
 
         # 1. Filesystem lookup via features/ directory
+        from splent_framework.utils.feature_package import (
+            DEFAULT_NAMESPACE,
+            installed_namespace,
+            source_namespace,
+        )
         from splent_framework.utils.path_utils import PathUtils
 
         features_base = os.path.join(PathUtils.get_app_base_dir(), "features")
@@ -113,15 +118,24 @@ class MigrationManager:
                 for entry in os.listdir(org_path):
                     entry_name = entry.split("@")[0]
                     if entry_name == base_name:
+                        feature_dir = os.path.join(org_path, entry)
                         mdir = os.path.join(
-                            org_path, entry, "src", org_dir, base_name, "migrations"
+                            feature_dir,
+                            "src",
+                            source_namespace(feature_dir, base_name, org_dir)
+                            or org_dir,
+                            base_name,
+                            "migrations",
                         )
                         if os.path.isdir(mdir):
                             return os.path.abspath(mdir)
 
         # 2. Fallback to importlib
         try:
-            spec = importlib.util.find_spec(f"splent_io.{base_name}")
+            namespace = (
+                installed_namespace(base_name, DEFAULT_NAMESPACE) or DEFAULT_NAMESPACE
+            )
+            spec = importlib.util.find_spec(f"{namespace}.{base_name}")
             if spec and spec.origin:
                 mdir = os.path.join(os.path.dirname(spec.origin), "migrations")
                 # The package resolving does not mean the directory is there:
