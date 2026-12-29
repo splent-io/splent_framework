@@ -170,3 +170,15 @@ def test_taking_a_feature_out(edited):
         edited('select = ["search"]', [AUTH, SEARCH])
     with pytest.raises(LineError, match="auth cannot be taken out, every product"):
         edited("", [])
+
+
+def test_a_feature_only_for_development_goes_in_its_list(tmp_path):
+    (tmp_path / LINE_FILE).write_text(
+        RELEASE.replace('version = "v3.0.0"', 'version = "v3.0.0"\nenv = "dev"')
+    )
+    written = {"tool": {"splent": {"line": "wiki_spl@1.2.0", "select": ["search"]}}}
+    data = expand(written, str(tmp_path))
+    assert data["tool"]["splent"]["features"] == [AUTH, ENGINE]
+    assert data["tool"]["splent"]["features_dev"] == [SEARCH]
+    assert "features_prod" not in data["tool"]["splent"]
+    assert collapse(data, written, str(tmp_path)) == written

@@ -27,6 +27,8 @@ import os
 import tomllib
 
 LINE_FILE = "splent.line.toml"
+# The list a feature goes in, by the ``env`` the release gives it.
+_LISTS = {None: "features", "dev": "features_dev", "prod": "features_prod"}
 
 
 class LineError(RuntimeError):
@@ -89,15 +91,17 @@ def expand(data: dict, product_dir: str) -> dict:
 
     own = {
         _identity(entry): entry
-        for key in ("features", "features_dev", "features_prod")
+        for key in _LISTS.values()
         for entry in splent.get(key) or []
     }
-    pins = [
-        _pin(features[name]) for name in selection(release, splent.get("select") or [])
-    ]
-    splent["features"] = [p for p in pins if _identity(p) not in own] + list(
-        splent.get("features") or []
-    )
+    given: dict[str, list[str]] = {key: [] for key in _LISTS.values()}
+    for name in selection(release, splent.get("select") or []):
+        pin = _pin(features[name])
+        if _identity(pin) not in own:
+            given[_LISTS[features[name].get("env")]].append(pin)
+    for key, pins in given.items():
+        if pins or key in splent or key == "features":
+            splent[key] = pins + list(splent.get(key) or [])
     splent.setdefault("spl", release["line"]["name"])
     splent.setdefault("spl_model", dict(release.get("model", {})))
     splent["runtime"] = {**release.get("runtime", {}), **splent.get("runtime", {})}
@@ -134,19 +138,20 @@ def collapse(data: dict, written: dict, product_dir: str) -> dict:
     features = release["features"]
     names = {_identity(f["package"]): name for name, f in features.items()}
 
-    own, at_line = [], []
-    for entry in splent.get("features") or []:
-        name = names.get(_identity(entry))
-        if name and entry == _pin(features[name]):
-            at_line.append(name)
-        else:
-            own.append(entry)
-    elsewhere = {
-        names.get(_identity(entry))
-        for entry in own
-        + (splent.get("features_dev") or [])
-        + (splent.get("features_prod") or [])
-    }
+    own: dict[str, list[str]] = {key: [] for key in _LISTS.values()}
+    at_line = []
+    for key in _LISTS.values():
+        for entry in splent.get(key) or []:
+            name = names.get(_identity(entry))
+            if (
+                name
+                and entry == _pin(features[name])
+                and key == _LISTS[features[name].get("env")]
+            ):
+                at_line.append(name)
+            else:
+                own[key].append(entry)
+    elsewhere = {names.get(_identity(e)) for entries in own.values() for e in entries}
     before = [n for n in splent.get("select") or [] if n in {*at_line, *elsewhere}]
     select = _choice(release, before, before + at_line)
     for name in selection(release, select):
@@ -159,7 +164,7 @@ def collapse(data: dict, written: dict, product_dir: str) -> dict:
             )
             raise LineError(f"{name} cannot be taken out, {why}.")
 
-    for key, value in (("features", own), ("select", select)):
+    for key, value in {**own, "select": select}.items():
         if value or key in was:
             splent[key] = value
         else:
