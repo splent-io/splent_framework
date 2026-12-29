@@ -209,11 +209,13 @@ def reporting(reporter, every: float = 0.0):
     """Let report_progress reach ``reporter(done, total, note)`` while the
     block runs, at most once each ``every`` seconds, and always the last
     word when the block ends."""
-    last = {"at": 0.0, "pending": None}
+    last = {"at": None, "pending": None}
 
     def throttled(done, total, note):
         now = time.monotonic()
-        if every and now - last["at"] < every and (total is None or done < total):
+        # The clock starts at 0 with the machine, so 0 is no "long ago".
+        soon = last["at"] is not None and now - last["at"] < every
+        if soon and (total is None or done < total):
             last["pending"] = (done, total, note)
             return
         last["at"], last["pending"] = now, None

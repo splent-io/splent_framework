@@ -657,3 +657,14 @@ def test_reporting_is_throttled_but_keeps_the_last_word():
         for n in range(1, 6):
             report_progress(n, 10)
     assert said == [(1, 10, None), (5, 10, None)]
+
+
+def test_the_first_report_is_told_on_a_machine_that_just_started(monkeypatch):
+    from splent_framework.tasks import runs
+
+    monkeypatch.setattr(runs.time, "monotonic", lambda: 5.0)
+    said = []
+    with runs.reporting(lambda *word: said.append(word), every=60):
+        runs.report_progress(1, 10)
+        runs.report_progress(2, 10)
+    assert said == [(1, 10, None), (2, 10, None)]
