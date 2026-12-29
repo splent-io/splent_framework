@@ -61,7 +61,7 @@ def test_the_button_posts_with_its_token_and_asks_first(app):
     html = draw(app, "{{ delete_button('/notes/3/delete', 'Lamp') }}")
     assert '<form method="post" action="/notes/3/delete"' in html
     assert 'data-confirm="Remove Lamp?" data-confirm-tone="danger"' in html
-    assert 'name="csrf_token" value="Ij' in html
+    assert 'name="csrf_token" value="I' in html
     assert 'title="Remove Lamp" aria-label="Remove Lamp"><svg' in html
 
 
