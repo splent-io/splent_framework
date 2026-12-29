@@ -13,6 +13,7 @@ from splent_framework.dates import (
     from_field,
     time_tag,
     to_field,
+    utcnow,
 )
 from splent_framework.managers.jinja_manager import JinjaManager
 from splent_framework.managers.locale_manager import LocaleManager
@@ -127,3 +128,10 @@ class TestAFieldOfAForm:
     def test_what_is_not_a_moment_is_refused(self, text):
         with pytest.raises(ValueError):
             from_field(text)
+
+
+def test_utcnow_compares_with_what_a_column_gives_back():
+    before = datetime.now(timezone.utc).replace(tzinfo=None)
+    now = utcnow()
+    assert now.tzinfo is None
+    assert before <= now <= datetime.now(timezone.utc).replace(tzinfo=None)

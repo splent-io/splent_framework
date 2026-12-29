@@ -21,6 +21,10 @@ the column back into the field:
 
     survey.closes_at = from_field(request.form.get("closes_at"))
 
+``utcnow`` is now as those columns keep it, naive UTC:
+
+    created_at = db.Column(db.DateTime, default=utcnow)
+
 An empty value gives "". Outside an app with Babel (a script, a test without
 the locale manager) the same patterns are written in English.
 """
@@ -40,6 +44,12 @@ DATE_SKELETON = "yMMMd"
 DATETIME_SKELETON = "yMMMd, short time"
 
 _FALLBACK = {DATE_SKELETON: "%d %b %Y", DATETIME_SKELETON: "%d %b %Y, %H:%M"}
+
+
+def utcnow() -> datetime:
+    """Now, in UTC and without the zone, the way a DateTime column gives it
+    back, so the two compare."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def _babel_ready() -> bool:

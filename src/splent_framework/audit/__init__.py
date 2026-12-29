@@ -51,7 +51,9 @@ import json
 import logging
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime
+
+from splent_framework.dates import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -85,12 +87,6 @@ _SECRET_KEY = re.compile(
     r"csrf|dsn|otp)(_|$)"
 )
 _HARMLESS_SUFFIX = ("_id", "_ids", "_count", "_type", "_name", "_prefix")
-
-
-def utcnow() -> datetime:
-    """Now, in UTC, without the zone, the way SPLENT's DateTime columns
-    store it."""
-    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 @dataclass
