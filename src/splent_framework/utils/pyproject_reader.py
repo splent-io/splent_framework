@@ -32,6 +32,8 @@ import logging
 import os
 import tomllib
 
+from splent_framework.utils.product_line import expand
+
 logger = logging.getLogger(__name__)
 
 # SPLENT_ENV aliases, the same table ConfigManager uses to pick the Flask
@@ -132,9 +134,10 @@ class PyprojectReader:
             raise FileNotFoundError(f"pyproject.toml not found at {self._path}")
         try:
             with open(self._path, "rb") as f:
-                return tomllib.load(f)
+                data = tomllib.load(f)
         except tomllib.TOMLDecodeError as e:
             raise RuntimeError(f"Invalid TOML in {self._path}: {e}") from e
+        return expand(data, os.path.dirname(self._path))
 
     # ── [project] ─────────────────────────────────────────────────────────
 
