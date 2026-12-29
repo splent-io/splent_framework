@@ -6,8 +6,11 @@ build a grouped, wp-admin-style menu and CRUD screens. Mirrors the singleton
 pattern of ``splent_framework.hooks.template_hooks``. A model its feature
 keeps for itself sets ``__admin_internal__ = True`` (:data:`INTERNAL`) and
 the generic screens leave it out.
+
+:class:`Panel` is what a feature with admin screens of its own builds them with.
 """
 
+from splent_framework.admin.panel import Panel
 from splent_framework.admin.registry import (
     INTERNAL,
     WIDGETS,
@@ -24,6 +27,7 @@ from splent_framework.admin.registry import (
 __all__ = [
     "INTERNAL",
     "is_internal",
+    "Panel",
     "WIDGETS",
     "AdminResource",
     "register_admin_resource",

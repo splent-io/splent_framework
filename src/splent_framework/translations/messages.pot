@@ -51,3 +51,50 @@ msgstr ""
 #: nav/menu_registry.py
 msgid "Get started"
 msgstr ""
+
+#: admin/panel.py
+#, python-format
+msgid "Added %(name)s."
+msgstr ""
+
+#: admin/panel.py
+#, python-format
+msgid "Updated %(name)s."
+msgstr ""
+
+#: admin/panel.py
+#, python-format
+msgid "Removed %(name)s."
+msgstr ""
+
+#: admin/panel.py
+#, python-format
+msgid "Moved %(name)s to %(group)s."
+msgstr ""
+
+#: admin/panel.py
+#, python-format
+msgid "%(field)s is required."
+msgstr ""
+
+#: admin/panel.py
+#, python-format
+msgid "%(field)s is not valid."
+msgstr ""
+
+#: admin/panel.py
+#, python-format
+msgid "%(field)s is too long, %(most)s characters at most."
+msgstr ""
+
+#: admin/panel.py
+msgid "Title"
+msgstr ""
+
+#: admin/panel.py
+msgid "Name"
+msgstr ""
+
+#: admin/panel.py
+msgid "Order"
+msgstr ""

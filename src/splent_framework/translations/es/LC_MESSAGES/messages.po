@@ -109,3 +109,50 @@ msgstr "Mostrar contraseña"
 #: ui/__init__.py
 msgid "Hide password"
 msgstr "Ocultar contraseña"
+
+#: admin/panel.py
+#, python-format
+msgid "Added %(name)s."
+msgstr "Se ha añadido %(name)s."
+
+#: admin/panel.py
+#, python-format
+msgid "Updated %(name)s."
+msgstr "Se ha actualizado %(name)s."
+
+#: admin/panel.py
+#, python-format
+msgid "Removed %(name)s."
+msgstr "Se ha eliminado %(name)s."
+
+#: admin/panel.py
+#, python-format
+msgid "Moved %(name)s to %(group)s."
+msgstr "Se ha movido %(name)s a %(group)s."
+
+#: admin/panel.py
+#, python-format
+msgid "%(field)s is required."
+msgstr "El campo «%(field)s» es obligatorio."
+
+#: admin/panel.py
+#, python-format
+msgid "%(field)s is not valid."
+msgstr "El campo «%(field)s» no es válido."
+
+#: admin/panel.py
+#, python-format
+msgid "%(field)s is too long, %(most)s characters at most."
+msgstr "El campo «%(field)s» es demasiado largo, como mucho %(most)s caracteres."
+
+#: admin/panel.py
+msgid "Title"
+msgstr "Título"
+
+#: admin/panel.py
+msgid "Name"
+msgstr "Nombre"
+
+#: admin/panel.py
+msgid "Order"
+msgstr "Orden"
