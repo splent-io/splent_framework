@@ -1,8 +1,16 @@
 """A product that follows a release of its line (utils.product_line)."""
 
+import tomllib
+
 import pytest
 
-from splent_framework.utils.product_line import LINE_FILE, LineError, selection
+from splent_framework.utils.product_line import (
+    LINE_FILE,
+    LineError,
+    collapse,
+    expand,
+    selection,
+)
 from splent_framework.utils.pyproject_reader import PyprojectReader
 
 RELEASE = """
@@ -101,3 +109,64 @@ def test_a_misspelt_feature_is_said():
     release = {"line": {"name": "wiki_spl"}, "features": {"search": {}}}
     with pytest.raises(LineError, match="no feature serch. Did you mean search"):
         selection(release, ["serch"])
+
+
+AUTH, ENGINE, SEARCH = (
+    "splent_io/splent_feature_auth@v1.0.0",
+    "splent_io/splent_feature_engine@v2.0.0",
+    "splent_io/splent_feature_search@v3.0.0",
+)
+
+
+@pytest.fixture
+def edited(tmp_path):
+    """What a product writes after a command leaves it with some features."""
+    (tmp_path / LINE_FILE).write_text(RELEASE)
+
+    def edit(splent, features=None):
+        written = tomllib.loads('[tool.splent]\nline = "wiki_spl@1.2.0"\n' + splent)
+        data = expand(written, str(tmp_path))
+        if features is not None:
+            data["tool"]["splent"]["features"] = features
+        found = collapse(data, written, str(tmp_path))["tool"]["splent"]
+        assert found.pop("line") == "wiki_spl@1.2.0"
+        return found
+
+    return edit
+
+
+@pytest.mark.parametrize(
+    "splent",
+    [
+        "",
+        'select = ["search"]',
+        'select = ["search", "engine"]',
+        'features = ["splent_io/splent_feature_auth"]',
+        'select = ["search"]\nfeatures = ["splent_io/splent_feature_search"]',
+        'features = ["acme/splent_feature_own@v1.0.0"]',
+        'select = ["engine"]\nfeatures_dev = ["splent_io/splent_feature_engine@v2.0.0"]',
+        'spl = "wiki_spl"\n[tool.splent.runtime]\ngunicorn = ">=23,<24"',
+    ],
+)
+def test_reading_and_writing_back_changes_nothing(edited, splent):
+    wanted = tomllib.loads("[tool.splent]\n" + splent)["tool"]["splent"]
+    assert edited(splent) == wanted
+
+
+def test_adding_a_feature_of_the_line_is_a_choice(edited):
+    assert edited("", [AUTH, ENGINE, SEARCH]) == {"select": ["search"]}
+    assert edited("", [AUTH, ENGINE]) == {"select": ["engine"]}
+
+
+def test_working_on_a_feature_and_going_back(edited):
+    working = "splent_io/splent_feature_auth"
+    assert edited("", [working]) == {"features": [working]}
+    assert edited(f'features = ["{working}"]', [AUTH]) == {"features": []}
+
+
+def test_taking_a_feature_out(edited):
+    assert edited('select = ["search"]', [AUTH]) == {"select": []}
+    with pytest.raises(LineError, match="engine cannot be taken out, search brings"):
+        edited('select = ["search"]', [AUTH, SEARCH])
+    with pytest.raises(LineError, match="auth cannot be taken out, every product"):
+        edited("", [])

@@ -16,6 +16,9 @@ the network and without a solver. The file is the same in every product.
 ``features``, ``spl``, ``spl_model`` and ``runtime``. What the product writes
 under those keys wins over the line, which is how it works on a feature or
 takes a fix before the line does.
+
+:func:`collapse` is the way back. A command changes the expanded lists as it
+does in any product, and what is written is the choice they amount to.
 """
 
 import copy
@@ -90,8 +93,7 @@ def expand(data: dict, product_dir: str) -> dict:
         for entry in splent.get(key) or []
     }
     pins = [
-        f"{features[name]['package']}@{features[name]['version']}"
-        for name in selection(release, splent.get("select") or [])
+        _pin(features[name]) for name in selection(release, splent.get("select") or [])
     ]
     splent["features"] = [p for p in pins if _identity(p) not in own] + list(
         splent.get("features") or []
@@ -99,4 +101,83 @@ def expand(data: dict, product_dir: str) -> dict:
     splent.setdefault("spl", release["line"]["name"])
     splent.setdefault("spl_model", dict(release.get("model", {})))
     splent["runtime"] = {**release.get("runtime", {}), **splent.get("runtime", {})}
+    return data
+
+
+def _pin(feature: dict) -> str:
+    return f"{feature['package']}@{feature['version']}"
+
+
+def _choice(release: dict, before: list[str], wanted: list[str]) -> list[str]:
+    """The shortest ``select`` that gives *wanted*, keeping *before*."""
+    features = release["features"]
+    select = [name for name in before if name in wanted]
+    covered = set(selection(release, select))
+    left = [name for name in wanted if name not in covered]
+    brought = {n for name in left for n in features[name].get("needs", ())}
+    select += [name for name in left if name not in brought]
+    return select
+
+
+def collapse(data: dict, written: dict, product_dir: str) -> dict:
+    """*data*, expanded and then changed, as the product should write it.
+
+    *written* is what the pyproject says now, unexpanded. A feature at the
+    line's version becomes part of ``select``. Any other version, or a feature
+    the line does not have, stays under ``features``.
+    """
+    if not follows_a_line(written) or not follows_a_line(data):
+        return data
+    data = copy.deepcopy(data)
+    splent, was = data["tool"]["splent"], written["tool"]["splent"]
+    release = read_release(product_dir, splent["line"])
+    features = release["features"]
+    names = {_identity(f["package"]): name for name, f in features.items()}
+
+    own, at_line = [], []
+    for entry in splent.get("features") or []:
+        name = names.get(_identity(entry))
+        if name and entry == _pin(features[name]):
+            at_line.append(name)
+        else:
+            own.append(entry)
+    elsewhere = {
+        names.get(_identity(entry))
+        for entry in own
+        + (splent.get("features_dev") or [])
+        + (splent.get("features_prod") or [])
+    }
+    before = [n for n in splent.get("select") or [] if n in {*at_line, *elsewhere}]
+    select = _choice(release, before, before + at_line)
+    for name in selection(release, select):
+        if name not in at_line and name not in elsewhere:
+            holders = [n for n in select if name in features[n].get("needs", ())]
+            why = (
+                f"{', '.join(holders)} brings it"
+                if holders
+                else f"every product of {release['line']['name']} has it"
+            )
+            raise LineError(f"{name} cannot be taken out, {why}.")
+
+    for key, value in (("features", own), ("select", select)):
+        if value or key in was:
+            splent[key] = value
+        else:
+            splent.pop(key, None)
+    for key, given in (
+        ("spl", release["line"]["name"]),
+        ("spl_model", release.get("model", {})),
+    ):
+        if key not in was and splent.get(key) == given:
+            splent.pop(key, None)
+    line_runtime, own_runtime = release.get("runtime", {}), was.get("runtime", {})
+    runtime = {
+        k: v
+        for k, v in splent.get("runtime", {}).items()
+        if k in own_runtime or line_runtime.get(k) != v
+    }
+    if runtime or "runtime" in was:
+        splent["runtime"] = runtime
+    else:
+        splent.pop("runtime", None)
     return data
