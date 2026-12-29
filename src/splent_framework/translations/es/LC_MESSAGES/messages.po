@@ -156,3 +156,21 @@ msgstr "Nombre"
 #: admin/panel.py
 msgid "Order"
 msgstr "Orden"
+
+#: ui/parts.py
+#, python-format
+msgid "Remove %(name)s?"
+msgstr "¿Eliminar %(name)s?"
+
+#: ui/parts.py
+msgid "Remove this?"
+msgstr "¿Eliminar esto?"
+
+#: ui/parts.py
+#, python-format
+msgid "Remove %(name)s"
+msgstr "Eliminar %(name)s"
+
+#: ui/parts.py
+msgid "Remove"
+msgstr "Eliminar"
