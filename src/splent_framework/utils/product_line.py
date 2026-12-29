@@ -84,9 +84,13 @@ def expand(data: dict, product_dir: str) -> dict:
     """*data* with what its line gives it. Unchanged when it follows none."""
     if not follows_a_line(data):
         return data
+    return with_release(data, read_release(product_dir, data["tool"]["splent"]["line"]))
+
+
+def with_release(data: dict, release: dict) -> dict:
+    """*data*, of a product that follows *release*, with what it gives it."""
     data = copy.deepcopy(data)
     splent = data["tool"]["splent"]
-    release = read_release(product_dir, splent["line"])
     features = release["features"]
 
     own = {
@@ -124,17 +128,22 @@ def _choice(release: dict, before: list[str], wanted: list[str]) -> list[str]:
 
 
 def collapse(data: dict, written: dict, product_dir: str) -> dict:
-    """*data*, expanded and then changed, as the product should write it.
+    """*data*, expanded and then changed, as the product should write it."""
+    if not follows_a_line(written) or not follows_a_line(data):
+        return data
+    release = read_release(product_dir, data["tool"]["splent"]["line"])
+    return as_choice(data, written, release)
+
+
+def as_choice(data: dict, written: dict, release: dict) -> dict:
+    """:func:`collapse`, with the release at hand.
 
     *written* is what the pyproject says now, unexpanded. A feature at the
     line's version becomes part of ``select``. Any other version, or a feature
     the line does not have, stays under ``features``.
     """
-    if not follows_a_line(written) or not follows_a_line(data):
-        return data
     data = copy.deepcopy(data)
     splent, was = data["tool"]["splent"], written["tool"]["splent"]
-    release = read_release(product_dir, splent["line"])
     features = release["features"]
     names = {_identity(f["package"]): name for name, f in features.items()}
 
