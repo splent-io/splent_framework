@@ -8,7 +8,10 @@ import sqlalchemy as sa
 from splent_framework.db import db
 from splent_framework.targets import (
     TargetMixin,
+    carry_targets,
+    changing,
     clear_targets,
+    fingerprints,
     forget_targets,
     get_target_kinds,
     register_target,
@@ -33,6 +36,13 @@ class TgPage(db.Model):
 class TgComment(TargetMixin, db.Model):
     target_offer = "comments"
     id = db.Column(db.Integer, primary_key=True)
+    text = db.Column(db.String(50))
+
+    def carried_to(self, item):
+        return TgComment(text=self.text).point_at(item) if self.text else None
+
+    def fingerprint(self):
+        return self.text
 
 
 class TgVisit(TargetMixin, db.Model):
@@ -232,3 +242,27 @@ def test_registering_again_does_not_delete_twice(kinds):
     db.session.delete(note)
     db.session.commit()
     assert _count(TgComment) == 0
+
+
+def test_a_new_version_takes_what_can_be_carried(kinds):
+    old, new = _add(TgNote()), _add(TgNote())
+    _add(
+        TgComment(text="b").point_at(old),
+        TgComment(text="a").point_at(old),
+        TgComment().point_at(old),
+        TgVisit().point_at(old),
+    )
+    assert fingerprints(old) == ["tg_comment:a", "tg_comment:b"]
+    assert fingerprints(new) == []
+    carry_targets(old, new)
+    db.session.commit()
+    assert fingerprints(new) == fingerprints(old)
+    assert _count(TgComment) == 5 and _count(TgVisit) == 1
+
+
+def test_changing_gives_it_as_it_is_now(kinds):
+    note = _add(TgNote(title="a"))
+    with changing("note", note.id) as target:
+        assert target.item is note
+    with changing("note", 999) as target:
+        assert target is None

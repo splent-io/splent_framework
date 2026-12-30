@@ -15,8 +15,12 @@ from splent_framework.decisions import (
     AlreadyPending,
     DecisionMixin,
     OwnRequest,
+    answer,
+    hand_in,
+    has_reviewer,
+    register_reviewer,
 )
-from splent_framework.targets import TargetMixin
+from splent_framework.targets import TargetMixin, clear_targets, register_target
 
 ANA, EVA = SimpleNamespace(id=1), SimpleNamespace(id=2)
 
@@ -187,3 +191,25 @@ def test_mariadb_refusing_an_old_read_is_a_decision_made_meanwhile(monkeypatch):
     monkeypatch.setattr(db.session, "scalar", refuse)
     with pytest.raises(AlreadyDecided, match="Somebody else"):
         loan.approve(EVA)
+
+
+def test_what_is_handed_in_gets_its_answer(flask_app):
+    answers = []
+    clear_targets()
+    offers = {"review": {"decided": lambda loan, *said: answers.append(said)}}
+    register_target("loan", DcLoan, label="Loan", title=str, offers=offers)
+    loan = _asked()
+    assert not has_reviewer() and hand_in(loan, ANA) is False
+
+    register_reviewer(lambda item, by: answer(item, True, note=f"from {by.id}"))
+    assert hand_in(loan, ANA) is True
+    assert answers == [(True, None, "from 1")]
+    flask_app.extensions.pop("splent_reviewer")
+
+    register_target("loan", DcLoan, label="Loan", title=str, offers={"review"})
+    with pytest.raises(ValueError, match="not said"):
+        hand_in(loan, ANA)
+    register_target("loan", DcLoan, label="Loan", title=str)
+    with pytest.raises(LookupError, match="does not offer review"):
+        hand_in(loan, ANA)
+    clear_targets()

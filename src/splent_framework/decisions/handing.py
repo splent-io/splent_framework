@@ -1,0 +1,59 @@
+"""Hand something in to whoever decides, without knowing who.
+
+The feature that reviews registers itself. The one that has something to
+review offers it, and says what to do with the answer::
+
+    register_target("essay", Essay, ..., offers={"review": {"decided": essay_decided}})
+
+    def essay_decided(essay, approved, by, note): ...
+
+    hand_in(essay, current_user)
+
+Nothing here commits, so the answer and what it does go together.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from flask import current_app
+
+from splent_framework.targets import target_of
+
+#: What a thing offers to be handed in.
+REVIEW = "review"
+_KEY = "splent_reviewer"
+
+
+def register_reviewer(take: Callable, app=None) -> None:
+    """``take(item, by)`` receives what is handed in. One per app: a second
+    call replaces the first. It may answer at once."""
+    (app or current_app).extensions[_KEY] = take
+
+
+def has_reviewer() -> bool:
+    return _KEY in current_app.extensions
+
+
+def hand_in(item, by) -> bool:
+    """Leave ``item`` for its review. False when the product reviews
+    nothing, and then nothing waits."""
+    _answer_of(item)
+    take = current_app.extensions.get(_KEY)
+    if take is None:
+        return False
+    take(item, by)
+    return True
+
+
+def answer(item, approved: bool, by=None, note: str | None = None) -> None:
+    """Tell the owner of ``item`` what was decided. ``by`` is None when there
+    was nobody to decide."""
+    _answer_of(item)(item, approved, by, note)
+
+
+def _answer_of(item) -> Callable:
+    decided = target_of(item).terms(REVIEW).get("decided")
+    if not callable(decided):
+        raise ValueError(f"What is done with a decision is not said: {item!r}")
+    return decided

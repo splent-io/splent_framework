@@ -4,11 +4,13 @@ when that goes."""
 from __future__ import annotations
 
 from collections.abc import Iterable
+from contextlib import contextmanager
 
 from sqlalchemy import and_, event, select
 from sqlalchemy.orm import Session, object_session
 
 from splent_framework.db import db
+from splent_framework.locks import lock
 from splent_framework.targets import registry
 
 _GONE = "splent_targets_gone"
@@ -35,6 +37,16 @@ class TargetMixin:
             raise ValueError(f"A {target.key} does not offer {self.target_offer}")
         self.target_type, self.target_id = target.key, target.id
         return self
+
+    def carried_to(self, item) -> TargetMixin | None:
+        """The row ``item`` gets when it takes the place of what this one is
+        about, in the same transaction. None, the default, leaves it out."""
+        return None
+
+    def fingerprint(self) -> str | None:
+        """What this row says, for a seal of the thing it is about. None, the
+        default, is not part of it."""
+        return None
 
     @property
     def target(self) -> registry.Target | None:
@@ -80,6 +92,48 @@ def forget_targets(key: str, ids: Iterable[int], session=None) -> None:
         if not model.target_outlived:
             for row in session.scalars(select(model).where(_about(model, key, ids))):
                 session.delete(row)
+
+
+def _rows_about(item) -> Iterable:
+    """Every row about ``item``, of any feature, in a fixed order."""
+    target = registry.target_of(item)
+    for model in sorted(_pointing_models(), key=lambda m: m.__tablename__):
+        yield from db.session.scalars(
+            select(model)
+            .where(_about(model, target.key, [target.id]))
+            .order_by(*model.__table__.primary_key)
+        ).all()
+
+
+def carry_targets(old, new) -> None:
+    """Give ``new``, the next version of ``old``, what hangs from ``old`` and
+    can be carried (``carried_to``). ``old`` keeps its own."""
+    for row in _rows_about(old):
+        carried = row.carried_to(new)
+        if carried is not None:
+            db.session.add(carried)
+
+
+def fingerprints(item) -> list[str]:
+    """What hangs from ``item`` and a seal of it has to cover."""
+    found = []
+    for row in _rows_about(item):
+        said = row.fingerprint()
+        if said is not None:
+            found.append(f"{row.__tablename__}:{said}")
+    return sorted(found)
+
+
+@contextmanager
+def changing(key: str, id: int):
+    """One at a time over a thing, whoever changes it: its owner, or what
+    hangs from it. Yields the target as it is now, None when it is gone.
+
+    A lock as any other (splent_framework.locks): it commits what was
+    pending, and the change is committed inside.
+    """
+    with lock(f"target:{key}:{id}"):
+        yield registry.resolve_target(key, id)
 
 
 def note_deletion(mapper, connection, item) -> None:

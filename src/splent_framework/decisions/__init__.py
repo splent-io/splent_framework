@@ -27,10 +27,20 @@ and why, and the three things that are easy to get wrong.
     note.withdraw()
     db.session.commit()
 
+What is handed in to another feature for its review goes through
+``hand_in`` and ``answer`` (handing.py).
+
 Nothing here commits. What the decision does goes in the same transaction,
 so either both happen or none.
 """
 
+from splent_framework.decisions.handing import (
+    REVIEW,
+    answer,
+    hand_in,
+    has_reviewer,
+    register_reviewer,
+)
 from splent_framework.decisions.mixin import (
     APPROVED,
     CANCELLED,
@@ -51,10 +61,15 @@ __all__ = [
     "EXPIRED",
     "PENDING",
     "REJECTED",
+    "REVIEW",
     "STATUSES",
     "AlreadyDecided",
     "AlreadyPending",
     "DecisionError",
     "DecisionMixin",
     "OwnRequest",
+    "answer",
+    "hand_in",
+    "has_reviewer",
+    "register_reviewer",
 ]
