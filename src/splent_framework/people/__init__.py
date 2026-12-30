@@ -84,6 +84,11 @@ def register_people(word: str, pairs: Callable) -> None:
         known.append(pairs)
 
 
+def keeps_people(word: str) -> bool:
+    """Whether a feature of the product keeps who did ``word``."""
+    return bool(_people.get(word))
+
+
 def people_pairs(word: str, key: str, user_id: int | None = None) -> set[tuple]:
     """Who did ``word`` with which things of kind ``key``. Empty when no
     feature of the product keeps that."""

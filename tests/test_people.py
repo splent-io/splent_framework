@@ -72,6 +72,12 @@ def test_what_there_is_to_say_of_something():
     clear_facts()
 
 
+def test_whether_somebody_keeps_it():
+    assert not people.keeps_people("attended")
+    register_people("attended", lambda key, user_id: [])
+    assert people.keeps_people("attended")
+
+
 def test_another_place_that_knows_who():
     people.clear_people()
     shop = people.PeopleSource(
