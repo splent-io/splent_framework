@@ -1,5 +1,7 @@
 """Rows that point at anything: what the owner answers, and what goes with it."""
 
+from types import SimpleNamespace
+
 import pytest
 import sqlalchemy as sa
 
@@ -85,6 +87,16 @@ def test_what_the_owner_does_not_say_is_refused(kinds):
     target = target_of(_add(TgNote(owner="ana")))
     assert not target.allows("edit", "ana")
     assert not target.allows("break", "ana")
+
+
+def test_an_account_that_is_not_active_may_do_nothing(kinds):
+    register_target(
+        "note", TgNote, label="Note", title=str, allows={"view": lambda n, u: True}
+    )
+    target = target_of(_add(TgNote()))
+    assert target.allows("view", None)
+    assert target.allows("view", SimpleNamespace(active=True))
+    assert not target.allows("view", SimpleNamespace(active=False))
 
 
 def test_a_query_finds_the_rows_about_one(kinds):

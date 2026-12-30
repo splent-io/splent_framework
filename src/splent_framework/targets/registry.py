@@ -82,9 +82,10 @@ class Target:
 
     def allows(self, action: str, user) -> bool:
         """Whether ``user`` may do ``action`` to it. An action its owner says
-        nothing of is refused, and so is one whose answer fails."""
+        nothing of is refused, and so is one whose answer fails. An account
+        that is not active may do nothing."""
         rule = self.kind.allows.get(action)
-        if rule is None:
+        if rule is None or not getattr(user, "active", True):
             return False
         try:
             return bool(rule(self.item, user))
