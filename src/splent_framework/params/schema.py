@@ -533,11 +533,12 @@ def _parse_entry(feature: str, key: str, entry, config: dict) -> Param:
     uvl = entry.get("uvl", False)
     # A list without choices selects one node, the one that stands for it,
     # whenever it is not empty (hubfile's HUBFILE_FILE_EXTENSIONS, a hub of
-    # files of any kind); one with choices selects a node per choice.
-    if uvl and kind not in ("bool", "enum", "list"):
+    # files of any kind); one with choices selects a node per choice. An int
+    # or a size is an Integer node, which the rules of the model compare.
+    if uvl and kind not in ("bool", "enum", "list", "int", "size"):
         raise SchemaError(
-            "uvl applies to a bool, an enum or a list, the values a feature "
-            "model can select"
+            "uvl applies to a bool, an enum, a list, an int or a size, the "
+            "values a feature model has"
         )
     front = entry.get("front", "")
     if "front" in entry and front not in FRONT.get(kind, ()):

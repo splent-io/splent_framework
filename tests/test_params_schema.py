@@ -72,7 +72,7 @@ class TestDeclaration:
             ({"type": "str", "pattern": "("}, "does not compile"),
             ({"type": "int", "bind": "later"}, "bind is 'later'"),
             ({"type": "secret", "bind": "runtime"}, "cannot be bound at runtime"),
-            ({"type": "int", "uvl": True}, "uvl applies to"),
+            ({"type": "float", "uvl": True}, "uvl applies to"),
             ({"type": "str", "uvl": True}, "uvl applies to"),
             (
                 {"type": "int", "front": "request_size"},
@@ -270,6 +270,10 @@ class TestSnapshot:
         assert param.uvl is True and param.choices == ()
         again = parse_schema("splent_feature_demo", {"KEY": param.as_dict()}).params
         assert again["KEY"] == param
+
+    @pytest.mark.parametrize("kind, value", [("int", 3), ("size", "20M")])
+    def test_a_number_can_be_in_the_model(self, kind, value):
+        assert one({"type": kind, "uvl": True}, {"KEY": value}).uvl is True
 
     def test_a_secret_goes_without_its_default(self):
         assert "default" not in one({"type": "secret"}, {"KEY": ""}).as_dict()
