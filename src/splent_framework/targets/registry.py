@@ -222,6 +222,19 @@ def resolve_targets(pairs: Iterable[tuple[str, int]]) -> dict[tuple, Target]:
     return found
 
 
+def every_target(keys: Iterable[str]) -> list[Target]:
+    """Everything there is of some kinds, by title: what a product lets
+    choose among, as the groups something is handed in to. For the ones that
+    are few."""
+    found = []
+    for key in keys:
+        kind = get_target_kind(key)
+        if kind is None:
+            raise LookupError(f"{key!r} is no target: no feature registers it")
+        found += [target_of(item) for item in db.session.scalars(select(kind.model))]
+    return sorted(found, key=lambda target: str(target.title).casefold())
+
+
 def clear_targets() -> None:
     """Forget every kind. For tests and process re-initialisation."""
     _kinds.clear()

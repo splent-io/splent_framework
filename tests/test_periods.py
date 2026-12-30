@@ -1,0 +1,66 @@
+"""Until when something can be done, whoever sets the dates."""
+
+from datetime import timedelta
+from types import SimpleNamespace
+
+import pytest
+from flask import Flask
+
+from splent_framework import periods
+from splent_framework.dates import utcnow
+from splent_framework.managers.locale_manager import LocaleManager
+from splent_framework.periods import (
+    clear_deadlines,
+    closes_at,
+    current_period,
+    deadline_text,
+    get_deadlines,
+    is_open,
+    keep_periods,
+    register_deadline,
+)
+
+
+@pytest.fixture
+def app():
+    app, before = Flask(__name__), dict(periods._deadlines)
+    LocaleManager(app)
+    clear_deadlines()
+    register_deadline("essays.send", "Sending", order=20)
+    register_deadline("essays.read", "Reading", order=10)
+    with app.test_request_context():
+        yield app
+    clear_deadlines()
+    periods._deadlines.update(before)
+
+
+def _keeper(**dates):
+    return SimpleNamespace(
+        current_id=lambda: 7, closes_at=lambda key: dates.get(key.split(".")[1])
+    )
+
+
+def test_without_periods_nothing_closes(app):
+    assert is_open("essays.send") and closes_at("essays.send") is None
+    assert current_period() is None and deadline_text("essays.send") == ""
+
+
+def test_what_closed_and_what_did_not(app):
+    now = utcnow()
+    hour = timedelta(hours=1)
+    keep_periods(_keeper(send=now - hour, read=now + hour))
+    assert current_period() == 7
+    assert not is_open("essays.send") and is_open("essays.read")
+    assert deadline_text("essays.send").startswith("Closed since ")
+    assert deadline_text("essays.read").startswith("Until ")
+
+
+def test_they_are_in_order(app):
+    assert [d.key for d in get_deadlines()] == ["essays.read", "essays.send"]
+
+
+def test_one_nobody_named_is_a_mistake(app):
+    with pytest.raises(LookupError, match="essays.sned"):
+        is_open("essays.sned")
+    with pytest.raises(ValueError, match="feature.what"):
+        register_deadline("send", "Sending")

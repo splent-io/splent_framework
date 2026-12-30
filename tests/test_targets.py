@@ -266,3 +266,11 @@ def test_changing_gives_it_as_it_is_now(kinds):
         assert target.item is note
     with changing("note", 999) as target:
         assert target is None
+
+
+def test_everything_of_some_kinds():
+    from splent_framework.targets import every_target
+
+    with pytest.raises(LookupError, match="nothing"):
+        every_target(["nothing"])
+    assert every_target([]) == []

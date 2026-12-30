@@ -257,3 +257,11 @@ msgstr "Profesorado"
 msgid "Student"
 msgstr "Estudiante"
 
+#, python-format
+msgid "Until %(date)s"
+msgstr "Hasta el %(date)s"
+
+#, python-format
+msgid "Closed since %(date)s"
+msgstr "Cerrado desde el %(date)s"
+
