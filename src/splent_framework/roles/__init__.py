@@ -15,10 +15,13 @@ Those are roles in the whole site. One that somebody has in a group or an
 edition only is in ``scoped``: ``who_has("coordinator", task)``.
 """
 
+from splent_framework.roles.labels import role_label
 from splent_framework.roles.scoped import (
     clear_role_holders,
     has_role_over,
     register_role_holders,
+    role_pairs,
+    roles_anywhere,
     roles_over,
     who_has,
 )
@@ -32,6 +35,9 @@ __all__ = [
     "clear_role_holders",
     "has_role_over",
     "register_role_holders",
+    "role_label",
+    "role_pairs",
+    "roles_anywhere",
     "roles_over",
     "who_has",
 ]

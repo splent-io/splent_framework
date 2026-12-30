@@ -3,12 +3,17 @@
 from types import SimpleNamespace
 
 import pytest
+from flask import Flask
 
 from splent_framework.db import db
+from splent_framework.managers.locale_manager import LocaleManager
 from splent_framework.roles import (
     clear_role_holders,
     has_role_over,
     register_role_holders,
+    role_label,
+    role_pairs,
+    roles_anywhere,
     roles_over,
     who_has,
 )
@@ -96,3 +101,30 @@ def test_a_thing_nobody_declared_is_said(task):
 def test_a_kind_without_roles_has_nobody(task):
     register_target("other", SrOther, label="Other", title=str)
     assert who_has("president", SrOther(id=1)) == []
+
+
+def test_many_at_once_ask_each_group_once(task):
+    asked = []
+    register_role_holders("place", lambda place: asked.append(place.id) or [])
+    twin = SrPlace(parent=task.parent)
+    db.session.add(twin)
+    db.session.commit()
+    pairs = [(1, "coordinator"), (2, "member"), (3, "president"), (2, "coordinator")]
+    assert role_pairs([task, twin]) == [pairs, pairs]
+    assert len(asked) == len(set(asked)) == 4
+
+
+def test_the_roles_of_somebody_anywhere(task):
+    assert roles_anywhere(ANA) is None
+    clear_role_holders()
+    assert roles_anywhere(ANA) == set()
+    register_role_holders("place", lambda p: [], of=lambda id: ["judge"] * (id == 1))
+    assert roles_anywhere(ANA) == {"judge"} and roles_anywhere(EVA) == set()
+
+
+def test_what_a_role_is_called():
+    app = Flask(__name__)
+    LocaleManager(app)
+    with app.test_request_context():
+        assert role_label("coordinator") == "Coordinator"
+        assert role_label("head_of_area") == "Head of area"

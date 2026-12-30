@@ -9,6 +9,10 @@ review offers it, and says what to do with the answer::
 
     hand_in(essay, current_user)
 
+It may also say whose it is besides whoever hands it in, since nobody
+decides on their own: ``"authors": lambda essay: [ids]``. And its rule for
+``view`` lets in whoever decides, with ``may_review(essay, user)``.
+
 Nothing here commits, so the answer and what it does go together.
 """
 
@@ -23,12 +27,29 @@ from splent_framework.targets import target_of
 #: What a thing offers to be handed in.
 REVIEW = "review"
 _KEY = "splent_reviewer"
+_MAY = "splent_may_review"
 
 
-def register_reviewer(take: Callable, app=None) -> None:
+def register_reviewer(take: Callable, app=None, may: Callable | None = None) -> None:
     """``take(item, by)`` receives what is handed in. One per app: a second
-    call replaces the first. It may answer at once."""
-    (app or current_app).extensions[_KEY] = take
+    call replaces the first. It may answer at once.
+
+    ``may(item, user)`` says whether ``user`` decides on something that was
+    handed in. It must not ask the item who sees it, which asks this."""
+    extensions = (app or current_app).extensions
+    extensions[_KEY], extensions[_MAY] = take, may
+
+
+def may_review(item, user) -> bool:
+    """Whether ``user`` decides on ``item``, or did, and so has to see it."""
+    may = current_app.extensions.get(_MAY)
+    return bool(may and getattr(user, "id", None) and may(item, user))
+
+
+def authors_of(item) -> set[int]:
+    """The ids of those its owner says it is of, for whoever reviews."""
+    authors = target_of(item).terms(REVIEW).get("authors")
+    return set(authors(item)) if authors else set()
 
 
 def has_reviewer() -> bool:

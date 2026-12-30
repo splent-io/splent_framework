@@ -230,3 +230,30 @@ msgstr "No"
 msgid "Choose one"
 msgstr "Elige"
 
+msgid "Administrator"
+msgstr "Administración"
+
+msgid "Staff"
+msgstr "Personal"
+
+msgid "Member"
+msgstr "Miembro"
+
+msgid "Lead"
+msgstr "Responsable"
+
+msgid "Secretary"
+msgstr "Secretaría"
+
+msgid "Coordinator"
+msgstr "Coordinación"
+
+msgid "President"
+msgstr "Presidencia"
+
+msgid "Teacher"
+msgstr "Profesorado"
+
+msgid "Student"
+msgstr "Estudiante"
+

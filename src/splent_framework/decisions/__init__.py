@@ -37,8 +37,10 @@ so either both happen or none.
 from splent_framework.decisions.handing import (
     REVIEW,
     answer,
+    authors_of,
     hand_in,
     has_reviewer,
+    may_review,
     register_reviewer,
 )
 from splent_framework.decisions.mixin import (
@@ -69,7 +71,9 @@ __all__ = [
     "DecisionMixin",
     "OwnRequest",
     "answer",
+    "authors_of",
     "hand_in",
     "has_reviewer",
+    "may_review",
     "register_reviewer",
 ]

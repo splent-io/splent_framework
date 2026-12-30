@@ -17,7 +17,9 @@ from splent_framework.decisions import (
     OwnRequest,
     answer,
     hand_in,
+    authors_of,
     has_reviewer,
+    may_review,
     register_reviewer,
 )
 from splent_framework.targets import TargetMixin, clear_targets, register_target
@@ -204,6 +206,13 @@ def test_what_is_handed_in_gets_its_answer(flask_app):
     register_reviewer(lambda item, by: answer(item, True, note=f"from {by.id}"))
     assert hand_in(loan, ANA) is True
     assert answers == [(True, None, "from 1")]
+    assert not may_review(loan, EVA) and authors_of(loan) == set()
+    register_reviewer(lambda *_: None, may=lambda item, user: user is EVA)
+    assert may_review(loan, EVA) and not may_review(loan, ANA)
+    assert not may_review(loan, None)
+    offers = {"review": {**offers["review"], "authors": lambda loan: [7]}}
+    register_target("loan", DcLoan, label="Loan", title=str, offers=offers)
+    assert authors_of(loan) == {7}
     flask_app.extensions.pop("splent_reviewer")
 
     register_target("loan", DcLoan, label="Loan", title=str, offers={"review"})

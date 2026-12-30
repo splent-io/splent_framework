@@ -27,6 +27,7 @@ from splent_framework.nav.menu_registry import (
 )
 from splent_framework.rich_text import safe_url, sanitize_html
 from splent_framework.fields import field_inputs, field_values
+from splent_framework.roles import role_label
 from splent_framework.ui.parts import delete_button, flashes
 from splent_framework.urls import external_url_for
 from splent_framework.settings.settings_schema import get_config, setting_value
@@ -117,6 +118,7 @@ class JinjaManager:
         # ui/parts.py.
         self.app.jinja_env.globals["flashes"] = flashes
         self.app.jinja_env.globals["delete_button"] = delete_button
+        self.app.jinja_env.globals["role_label"] = role_label
         # The fields a product adds to a form. See splent_framework.fields.
         self.app.jinja_env.globals["field_inputs"] = field_inputs
         self.app.jinja_env.globals["field_values"] = field_values
