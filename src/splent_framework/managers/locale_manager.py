@@ -31,6 +31,8 @@ from babel import Locale, UnknownLocaleError
 from flask import current_app, has_request_context, request, session
 from flask_babel import Babel
 
+from splent_framework.i18n.wording import WordedDomain
+
 logger = logging.getLogger(__name__)
 
 _babel: Babel | None = None
@@ -171,6 +173,10 @@ class LocaleManager:
                 )
 
         _babel = Babel(app, locale_selector=get_locale)
+        # What the product says instead of its features (i18n/wording.py).
+        _babel.domain_instance = WordedDomain(
+            app, app.config.get("BABEL_DOMAIN", "messages")
+        )
 
         # Store reference for feature translation directory registration
         app.extensions["splent_babel"] = _babel

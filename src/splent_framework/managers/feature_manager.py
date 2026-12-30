@@ -167,6 +167,7 @@ class FeatureManager:
 
         # ── Parameters: declared before any feature loads ───────────────
         self._install_params(product_dir, contracts)
+        self._install_wording(product_dir)
 
         # ── Periodic jobs: what each feature declares and the product
         # decides, checked once the features' commands are known
@@ -404,6 +405,21 @@ class FeatureManager:
                 + "\n".join(f"  - {e}" for e in errors)
             )
         params_runtime.install(self._app, registry)
+
+    def _install_wording(self, product_dir: str) -> None:
+        """The product's own words, its [tool.splent.wording]."""
+        from splent_framework.i18n import wording
+
+        said = PyprojectReader.for_product(product_dir).splent_config.get("wording")
+        if said is None:
+            return
+        errors = wording.wording_errors(said)
+        if errors:
+            raise FeatureError(
+                "[tool.splent.wording] cannot be used:\n"
+                + "\n".join(f"  - {e}" for e in errors)
+            )
+        self._app.extensions[wording.WORDING] = said
 
     def _keep_schedules(
         self, product_dir: str, entries: list[str], contracts: "_Contracts"

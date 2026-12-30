@@ -621,3 +621,20 @@ class TestCast:
             settings_schema._cast({"key": "n", "type": "int", "default": 1}, "2")
             settings_schema._cast({"key": "b", "type": "bool", "default": None}, None)
         assert caplog.text == ""
+
+
+class TestTheWordsOfTheProduct:
+    def _write(self, ws, wording):
+        ws.add_feature("media", tables=MEDIA)
+        ws.write_product(["media"])
+        path = ws.product / "pyproject.toml"
+        path.write_text(path.read_text() + f"\n[tool.splent.wording]\n{wording}\n")
+
+    def test_they_are_read_at_boot(self, ws):
+        self._write(ws, '"Sent" = { es = "Entregada" }')
+        assert boot().extensions["splent_wording"] == {"Sent": {"es": "Entregada"}}
+
+    def test_a_wrong_one_stops_the_boot(self, ws):
+        self._write(ws, '"Sent" = 3')
+        with pytest.raises(FeatureError, match="wording.*\n.*Sent"):
+            boot()

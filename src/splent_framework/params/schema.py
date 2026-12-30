@@ -28,10 +28,13 @@ import json
 import re
 from dataclasses import dataclass, field
 
+from splent_framework.params.fields import convert_fields
+
 #: Every type a parameter may have. ``text`` is a string a reader sees, so a
 #: product may write it per language (``es:Hola|en:Hello``, see
 #: splent_framework.i18n). ``secret`` is a string that never leaves the
-#: deployment's environment.
+#: deployment's environment. ``fields`` are the fields the product adds to
+#: a form (params/fields.py).
 TYPES = (
     "bool",
     "int",
@@ -46,6 +49,7 @@ TYPES = (
     "size",
     "secret",
     "text",
+    "fields",
 )
 
 #: When a value is decided. ``derivation``: the product decides it when it
@@ -200,6 +204,8 @@ class Param:
             return self._convert_list(value)
         if self.type == "map":
             return self._convert_map(value)
+        if self.type == "fields":
+            return self._convert_fields(value)
         return self._convert_scalar(self.type, value)
 
     def as_dict(self) -> dict:
@@ -325,6 +331,17 @@ class Param:
             raise self._fail(value)
         return [self._item(item) for item in value]
 
+    def _convert_fields(self, value):
+        if isinstance(value, str):
+            try:
+                value = json.loads(value.strip() or "[]")
+            except ValueError:
+                raise self._fail(value, "not a JSON array") from None
+        try:
+            return convert_fields(value)
+        except ValueError as e:
+            raise ParamError(str(e)) from None
+
     def _convert_map(self, value):
         if isinstance(value, str):
             text = value.strip()
@@ -350,6 +367,7 @@ _TYPE_WORDS = {
     "size": "a size (100M, 1G or a number of bytes)",
     "secret": "a string",
     "text": "a string",
+    "fields": "a list of fields",
 }
 _ITEM_WORDS = {
     "str": "strings",
@@ -482,6 +500,8 @@ def _parse_entry(feature: str, key: str, entry, config: dict) -> Param:
         raise SchemaError(
             "a secret cannot be bound at runtime: the settings panel would show it"
         )
+    if kind == "fields" and bind == "runtime":
+        raise SchemaError("fields cannot be bound at runtime: no panel writes them")
 
     items = entry.get("items", "str")
     if "items" in entry and kind not in ("list", "map"):
@@ -631,7 +651,7 @@ def env_text(param: Param, value) -> str:
         if any("," in item for item in items):
             return json.dumps(typed, ensure_ascii=False)
         return ",".join(items)
-    if param.type == "map":
+    if param.type in ("map", "fields"):
         return json.dumps(typed, ensure_ascii=False)
     if param.type == "size" and isinstance(value, str):
         # As written: 20M reads better in a .env than 20971520.

@@ -1,12 +1,18 @@
 # Spanish catalog of the strings the framework itself shows a reader.
 msgid ""
 msgstr ""
-"Project-Id-Version: splent_framework\n"
+"Project-Id-Version:  splent_framework\n"
+"Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
+"POT-Creation-Date: 2026-12-30 21:28+0100\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: es\n"
+"Language-Team: es <LL@li.org>\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+"Generated-By: Babel 2.19.0\n"
 
 #: managers/error_handler_manager.py
 msgid "Access denied"
@@ -21,6 +27,7 @@ msgid "Back to the site"
 msgstr "Volver al sitio"
 
 #: managers/error_handler_manager.py
+#, python-brace-format
 msgid "The request body is larger than the {limit} limit."
 msgstr "El cuerpo de la petición supera el límite de {limit}."
 
@@ -174,3 +181,52 @@ msgstr "Eliminar %(name)s"
 #: ui/parts.py
 msgid "Remove"
 msgstr "Eliminar"
+
+#, python-format
+msgid "%(field)s is missing."
+msgstr "Falta %(field)s."
+
+#, python-format
+msgid "%(field)s has to be ticked."
+msgstr "Hay que marcar %(field)s."
+
+msgid "it is not a date."
+msgstr "no es una fecha."
+
+msgid "choose one of the list."
+msgstr "elige una de la lista."
+
+msgid "it is not a web address."
+msgstr "no es una dirección web."
+
+#, python-format
+msgid "%(count)s characters at most."
+msgstr "%(count)s caracteres como mucho."
+
+#, python-format
+msgid "%(count)s characters at least."
+msgstr "%(count)s caracteres como mínimo."
+
+msgid "it is not a whole number."
+msgstr "no es un número entero."
+
+msgid "it is not a number."
+msgstr "no es un número."
+
+#, python-format
+msgid "%(number)s at least."
+msgstr "%(number)s como mínimo."
+
+#, python-format
+msgid "%(number)s at most."
+msgstr "%(number)s como mucho."
+
+msgid "Yes"
+msgstr "Sí"
+
+msgid "No"
+msgstr "No"
+
+msgid "Choose one"
+msgstr "Elige"
+

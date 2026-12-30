@@ -98,18 +98,22 @@ def _is_served(tag: str) -> bool:
     return False
 
 
-def localized(raw: str, default: str = "") -> str:
+def localized(raw, default: str = "") -> str:
     """One product-supplied string, in the language being served.
 
     Returns ``default`` for an empty value, so a caller can pass its own
     translated fallback and let the product override it only when it wants
-    to.
+    to. A table of the pyproject with a text per language works the same.
     """
-    text = (raw or "").strip()
-    if not text:
+    if isinstance(raw, dict):
+        text = ""
+        variants = {str(k).lower().replace("_", "-"): v for k, v in raw.items()}
+    else:
+        text = (raw or "").strip()
+        variants = parse_localized(text)
+    if not text and not variants:
         return default
 
-    variants = parse_localized(text)
     if not variants:
         # One string for every language. The product said the same thing
         # everywhere, which is what a proper noun wants.
