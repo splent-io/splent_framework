@@ -36,6 +36,7 @@ class TargetKind:
     url: Callable | None = None
     allows: Mapping[str, Callable] = field(default_factory=dict)
     offers: frozenset[str] = frozenset()
+    scope: Callable | None = None
 
     @property
     def id_column(self):
@@ -71,6 +72,11 @@ class Target:
         """Its page, None when it has none."""
         return self.kind.url(self.item) if self.kind.url else None
 
+    @property
+    def scope(self):
+        """What it is in, another thing, None when it is in nothing."""
+        return self.kind.scope(self.item) if self.kind.scope else None
+
     def offers(self, what: str) -> bool:
         return what in self.kind.offers
 
@@ -100,6 +106,7 @@ def register_target(
     url: Callable | None = None,
     allows: Mapping[str, Callable] | None = None,
     offers: Iterable[str] = (),
+    scope: Callable | None = None,
 ) -> TargetKind:
     """Let rows of other features point at the rows of ``model``.
 
@@ -113,6 +120,9 @@ def register_target(
             are the ones every feature asks; an action left out is refused.
         offers: what may hang from it, ``comments`` or ``review``, in the
             words of the features that hang it.
+        scope: ``(item) -> object | None``, what it is in: the group of a
+            task. Whoever has a role there has it over the item
+            (splent_framework.roles.who_has).
     """
     if not KEY.match(key):
         raise ValueError(
@@ -128,7 +138,7 @@ def register_target(
             raise ValueError(f"{model.__name__} is the target {other.key!r} already")
 
     kind = TargetKind(
-        key, model, label, title, url, dict(allows or {}), frozenset(offers)
+        key, model, label, title, url, dict(allows or {}), frozenset(offers), scope
     )
     _kinds[key] = kind
 

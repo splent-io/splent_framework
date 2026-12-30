@@ -132,6 +132,7 @@ class FeatureManager:
         from splent_framework.search.search_registry import clear_search_sources
         from splent_framework.storage import clear_storage_moves
         from splent_framework.settings.settings_schema import clear_settings_schemas
+        from splent_framework.roles import clear_role_holders
         from splent_framework.targets import clear_targets
 
         clear_nav_items()
@@ -143,6 +144,7 @@ class FeatureManager:
         clear_search_sources()
         clear_storage_moves()
         clear_targets()
+        clear_role_holders()
         clear_asked()
 
         splent_app = self._require_splent_app()
