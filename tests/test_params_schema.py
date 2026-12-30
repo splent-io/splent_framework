@@ -74,6 +74,8 @@ class TestDeclaration:
             ({"type": "secret", "bind": "runtime"}, "cannot be bound at runtime"),
             ({"type": "int", "uvl": True}, "uvl applies to"),
             ({"type": "str", "uvl": True}, "uvl applies to"),
+            ({"type": "int", "front": "request_size"}, "front applies to a size"),
+            ({"type": "size", "front": "bytes"}, "it must be one of request_size"),
             ({"type": "int", "items": "int"}, "items applies to"),
             ({"type": "int", "required": "yes"}, "required must be true or false"),
             ("int", "must be a table"),
@@ -320,3 +322,14 @@ class TestBreakingChanges:
             A={"type": "enum", "choices": ["a", "b"]}, B={"type": "size", "max": "1G"}
         )
         assert breaking_changes(before, after) == []
+
+
+def test_a_size_says_that_a_request_has_to_fit_it():
+    """nginx reads it from the schema, whatever feature it is of."""
+    param = one({"type": "size", "front": "request_size"}, {"KEY": "20M"})
+
+    assert param.front == "request_size"
+    assert param.as_dict()["front"] == "request_size"
+    again = parse_schema("splent_feature_demo", {"KEY": param.as_dict()}).params["KEY"]
+    assert again == param
+    assert "front" not in one({"type": "size"}, {"KEY": "20M"}).as_dict()

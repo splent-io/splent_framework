@@ -57,6 +57,11 @@ BINDS = ("derivation", "deploy", "runtime")
 #: What the items of a list and the values of a map may be.
 ITEM_TYPES = ("str", "int", "float", "bool", "url")
 
+#: What a parameter may tell the server in front of the app, in the words of
+#: splent_framework.front. ``request_size``: a size a request has to fit, so
+#: nginx takes at least that much. Several features may each say theirs.
+FRONT_NEEDS = ("request_size",)
+
 #: The fields an entry of [tool.splent.config_schema] may carry.
 FIELDS = (
     "type",
@@ -68,6 +73,7 @@ FIELDS = (
     "required",
     "bind",
     "uvl",
+    "front",
     "label",
     "help",
     "items",
@@ -133,6 +139,7 @@ class Param:
     required: bool = False
     bind: str = "derivation"
     uvl: bool = False
+    front: str = ""
     label: str = ""
     help: str = ""
     items: str = "str"
@@ -209,6 +216,8 @@ class Param:
             out["required"] = True
         if self.uvl:
             out["uvl"] = True
+        if self.front:
+            out["front"] = self.front
         if self.type in ("list", "map") and self.items != "str":
             out["items"] = self.items
         return out
@@ -523,6 +532,14 @@ def _parse_entry(feature: str, key: str, entry, config: dict) -> Param:
             "uvl applies to a bool, an enum or a list, the values a feature "
             "model can select"
         )
+    front = entry.get("front", "")
+    if "front" in entry:
+        if front not in FRONT_NEEDS:
+            raise SchemaError(
+                f"front is {front!r}; it must be one of {', '.join(FRONT_NEEDS)}"
+            )
+        if kind != "size":
+            raise SchemaError("front applies to a size")
     for text in ("label", "help"):
         if text in entry and not isinstance(entry[text], str):
             raise SchemaError(f"{text} must be a string")
@@ -539,6 +556,7 @@ def _parse_entry(feature: str, key: str, entry, config: dict) -> Param:
         required=required,
         bind=bind,
         uvl=uvl,
+        front=front,
         label=entry.get("label", ""),
         help=entry.get("help", ""),
         items=items,
