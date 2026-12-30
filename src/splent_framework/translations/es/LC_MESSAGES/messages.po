@@ -265,3 +265,6 @@ msgstr "Hasta el %(date)s"
 msgid "Closed since %(date)s"
 msgstr "Cerrado desde el %(date)s"
 
+msgid "Period"
+msgstr "Periodo"
+

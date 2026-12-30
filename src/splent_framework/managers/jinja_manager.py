@@ -28,7 +28,7 @@ from splent_framework.nav.menu_registry import (
 from splent_framework.rich_text import safe_url, sanitize_html
 from splent_framework.fields import field_inputs, field_values
 from splent_framework.people import person_name
-from splent_framework.periods import deadline_text, is_open
+from splent_framework.periods import deadline_text, is_open, period_picker
 from splent_framework.roles import role_label
 from splent_framework.ui.parts import delete_button, flashes
 from splent_framework.urls import external_url_for
@@ -124,6 +124,7 @@ class JinjaManager:
         self.app.jinja_env.globals["person_name"] = person_name
         self.app.jinja_env.globals["deadline_text"] = deadline_text
         self.app.jinja_env.globals["is_open"] = is_open
+        self.app.jinja_env.globals["period_picker"] = period_picker
         # The fields a product adds to a form. See splent_framework.fields.
         self.app.jinja_env.globals["field_inputs"] = field_inputs
         self.app.jinja_env.globals["field_values"] = field_values

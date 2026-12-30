@@ -34,6 +34,7 @@ There is no foreign key, so the framework does what one would: a row goes
 with what it points at, in the same transaction.
 """
 
+from splent_framework.targets.facts import clear_facts, facts_of, register_fact
 from splent_framework.targets.missing import (
     clear_missing,
     register_missing,
@@ -65,13 +66,16 @@ __all__ = [
     "TargetMixin",
     "carry_targets",
     "changing",
+    "clear_facts",
     "clear_missing",
     "clear_targets",
     "every_target",
+    "facts_of",
     "fingerprints",
     "forget_targets",
     "get_target_kind",
     "get_target_kinds",
+    "register_fact",
     "register_missing",
     "register_target",
     "resolve_target",

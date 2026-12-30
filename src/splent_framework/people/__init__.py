@@ -10,14 +10,48 @@ kind, for everybody or for one::
 
     register_people("attended", lambda key, user_id: [(user id, item id), ...])
     people_pairs("attended", "meeting", user.id)
+
+Another place may know who did it, as a ticket shop. It says so, and the
+feature that keeps the list brings them::
+
+    register_people_source("attended", PeopleSource("shop", "Shop", has, people))
+    people_sources("attended", item)
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
 
 _names: list[Callable] = []
 _people: dict[str, list[Callable]] = {}
+_sources: dict[str, dict[str, PeopleSource]] = {}
+
+
+class PeopleSourceError(ValueError):
+    """Why another place did not say who, as a user can read it."""
+
+
+@dataclass(frozen=True)
+class Brought:
+    """What another place said: the accounts, and whom it knows by a name or
+    an address without an account here."""
+
+    user_ids: set[int]
+    unknown: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class PeopleSource:
+    """Another place that knows who did something with a thing."""
+
+    #: At most 16 characters, not to change.
+    key: str
+    label: object
+    #: ``has(item)`` is whether it knows of that thing.
+    has: Callable
+    #: ``people(item)`` gives a Brought, or raises PeopleSourceError.
+    people: Callable
 
 
 def register_person_names(names: Callable) -> None:
@@ -60,7 +94,17 @@ def people_pairs(word: str, key: str, user_id: int | None = None) -> set[tuple]:
     }
 
 
+def register_people_source(word: str, source: PeopleSource) -> None:
+    _sources.setdefault(word, {})[source.key] = source
+
+
+def people_sources(word: str, item) -> list[PeopleSource]:
+    """The other places that know who did ``word`` with that thing."""
+    return [s for s in _sources.get(word, {}).values() if s.has(item)]
+
+
 def clear_people() -> None:
     """Forget it all. For tests and process re-initialisation."""
     _names.clear()
     _people.clear()
+    _sources.clear()

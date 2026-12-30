@@ -13,7 +13,14 @@ from splent_framework.people import (
     register_people,
     register_person_names,
 )
-from splent_framework.targets import clear_missing, register_missing, what_is_missing
+from splent_framework.targets import (
+    clear_facts,
+    clear_missing,
+    facts_of,
+    register_fact,
+    register_missing,
+    what_is_missing,
+)
 
 ANA = SimpleNamespace(id=1, email="ana@us.es")
 EVA = SimpleNamespace(id=2, email="eva@us.es")
@@ -56,3 +63,23 @@ def test_what_is_missing():
     register_missing(lambda item: "A file" if item == "draft" else None)
     assert what_is_missing("draft") == ["A file"] and what_is_missing("x") == []
     clear_missing()
+
+
+def test_what_there_is_to_say_of_something():
+    clear_facts()
+    register_fact(lambda item: "2 hours" if item == "talk" else None)
+    assert facts_of("talk") == ["2 hours"] and facts_of("walk") == []
+    clear_facts()
+
+
+def test_another_place_that_knows_who():
+    people.clear_people()
+    shop = people.PeopleSource(
+        "shop", "Shop", lambda item: item == 1, lambda item: people.Brought({7})
+    )
+    people.register_people_source("attended", shop)
+    assert people.people_sources("attended", 1) == [shop]
+    assert people.people_sources("attended", 2) == []
+    assert people.people_sources("signed", 1) == []
+    people.clear_people()
+    assert people.people_sources("attended", 1) == []

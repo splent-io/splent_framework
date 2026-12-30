@@ -164,9 +164,11 @@ def fetch(
     timeout: float,
     user_agent: str = "SPLENT safe fetch",
     max_redirects: int = 0,
+    headers: dict[str, str] | None = None,
 ) -> Fetched:
     """The body at ``url``, at most ``max_bytes`` of it, within ``timeout``
     seconds in all, or FetchError saying why not (see the module doc).
+    ``headers`` go to the first address only, as they may carry a key.
 
     Every wait on the socket (connecting, the headers, each read of the
     body) gets only the time left, and the body is read as it arrives, so a
@@ -180,7 +182,11 @@ def fetch(
                 connection.request(
                     "GET",
                     target.path,
-                    headers={"User-Agent": user_agent, "Accept": "*/*"},
+                    headers={
+                        "User-Agent": user_agent,
+                        "Accept": "*/*",
+                        **((not _hop and headers) or {}),
+                    },
                 )
                 response = connection.getresponse()
             except (OSError, http.client.HTTPException) as exc:

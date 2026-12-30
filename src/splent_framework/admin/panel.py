@@ -50,6 +50,7 @@ from flask import flash, redirect, render_template, request, url_for
 from flask_babel import gettext as _
 
 from splent_framework.content import unique_slug
+from splent_framework.periods import of_period, period_shown
 from splent_framework.dates import from_field
 from splent_framework.db import db
 
@@ -147,14 +148,18 @@ class Panel:
     # ── What they show ───────────────────────────────────────────────────
 
     def items(self) -> list:
-        """Every item, drafts included, in order."""
+        """Every item, drafts included, in order. One with a ``period_id``
+        shows those of the period asked for."""
         by = [
             getattr(self.model, name.lstrip("-")).desc()
             if name.startswith("-")
             else getattr(self.model, name).asc()
             for name in self.order
         ]
-        return self.model.query.order_by(*by).all()
+        query = self.model.query
+        if hasattr(self.model, "period_id"):
+            query = of_period(query, self.model, period_shown())
+        return query.order_by(*by).all()
 
     def grouped(self) -> dict[str, list]:
         """The items by group, the known groups first."""

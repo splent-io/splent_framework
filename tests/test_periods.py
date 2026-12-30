@@ -17,6 +17,8 @@ from splent_framework.periods import (
     get_deadlines,
     is_open,
     keep_periods,
+    period_picker,
+    period_shown,
     register_deadline,
 )
 
@@ -36,7 +38,9 @@ def app():
 
 def _keeper(**dates):
     return SimpleNamespace(
-        current_id=lambda: 7, closes_at=lambda key: dates.get(key.split(".")[1])
+        current_id=lambda: 7,
+        names=lambda: [(7, "Second <b>"), (3, "First")],
+        closes_at=lambda key: dates.get(key.split(".")[1]),
     )
 
 
@@ -64,3 +68,24 @@ def test_one_nobody_named_is_a_mistake(app):
         is_open("essays.sned")
     with pytest.raises(ValueError, match="feature.what"):
         register_deadline("send", "Sending")
+
+
+def test_what_is_of_an_earlier_period_is_closed(app):
+    new, old = SimpleNamespace(period_id=7), SimpleNamespace(period_id=3)
+    assert not is_open("essays.send", new)
+    assert is_open("essays.send", SimpleNamespace(period_id=None))
+    keep_periods(_keeper())
+    assert is_open("essays.send", new) and not is_open("essays.send", old)
+
+
+def test_the_period_of_a_list(app):
+    app.add_url_rule("/essays/<int:id>", "essays", lambda id: "")
+    with app.test_request_context("/essays/5?period=3"):
+        assert period_shown() is None and period_picker() == ""
+    keep_periods(_keeper())
+    for asked, shown in (("3", 3), ("9", 7), ("x", 7), ("", 7)):
+        with app.test_request_context(f"/essays/5?period={asked}&page=2&state=a"):
+            assert period_shown() == shown
+            page = period_picker()
+            assert "/essays/5?period=3&amp;state=a" in page and "page=" not in page
+            assert "Second &lt;b&gt;" in page and page.count("aria-current") == 1
