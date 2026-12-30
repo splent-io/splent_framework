@@ -18,8 +18,9 @@ of an earlier one, and a list shows ``period_shown()`` with a
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 
 from flask import current_app, request, url_for
 from flask_babel import gettext as _
@@ -28,6 +29,7 @@ from markupsafe import Markup
 
 from sqlalchemy import or_
 from splent_framework.dates import format_datetime, utcnow
+from splent_framework.site import local_today, site_timezone
 
 _KEEPER = "splent_periods"
 _KEY = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*")
@@ -85,6 +87,19 @@ def is_open(key: str, item=None) -> bool:
     if item is not None and item.period_id != current_period():
         return False
     return closes is None or utcnow() <= closes
+
+
+def due_reminder(key: str, days: Iterable[int]) -> str | None:
+    """Whether to remind today that ``key`` closes, some ``days`` before. It
+    answers a word for the ``once`` of ``notify``, another one for each of the
+    days and when the date changes."""
+    closes = closes_at(key)
+    if closes is None or closes < utcnow():
+        return None
+    day = closes.replace(tzinfo=UTC).astimezone(site_timezone()).date()
+    left = (day - local_today()).days
+    reached = [day for day in days if left <= day]
+    return f"{key} {closes:%Y%m%d%H%M} {min(reached)}" if reached else None
 
 
 def get_periods() -> list[tuple[int, str]]:

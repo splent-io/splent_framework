@@ -14,6 +14,7 @@ from splent_framework.periods import (
     closes_at,
     current_period,
     deadline_text,
+    due_reminder,
     get_deadlines,
     is_open,
     keep_periods,
@@ -89,3 +90,16 @@ def test_the_period_of_a_list(app):
             page = period_picker()
             assert "/essays/5?period=3&amp;state=a" in page and "page=" not in page
             assert "Second &lt;b&gt;" in page and page.count("aria-current") == 1
+
+
+def test_when_to_remind_that_it_closes(app):
+    assert due_reminder("essays.send", [7, 1]) is None
+    keep_periods(_keeper(send=utcnow() + timedelta(days=30)), app)
+    assert due_reminder("essays.send", [7, 1]) is None
+    keep_periods(_keeper(send=utcnow() + timedelta(days=5)), app)
+    week = due_reminder("essays.send", [7, 1])
+    assert week.startswith("essays.send ") and week.endswith(" 7")
+    keep_periods(_keeper(send=utcnow() + timedelta(minutes=1)), app)
+    assert due_reminder("essays.send", [7, 1]).endswith(" 1")
+    keep_periods(_keeper(send=utcnow() - timedelta(minutes=1)), app)
+    assert due_reminder("essays.send", [7, 1]) is None
