@@ -4,7 +4,7 @@ nginx cuts a request after two minutes, and publishing a dataset takes
 longer. It used to be nginx's configuration that named dataset's addresses,
 so dataset could not change one without nginx knowing, and a product
 without dataset carried them anyway. Here the view says what it needs, in
-words no feature owns, and whatever stands in front reads them::
+words no feature owns::
 
     @dataset_bp.route("/datasets/<int:dataset_id>/publish", methods=["POST"])
     @long_request
@@ -19,8 +19,10 @@ Neither changes the view: they return it as it came, with a mark on it that
 survives a decorator written with ``functools.wraps``, so the order among
 the decorators does not matter.
 
-``front_needs(app)`` is what the whole app asks for, by need, each address
-as a regular expression without its first slash.
+The CLI reads the marks from the source, keeps the addresses in the
+feature's contract and gives them to the feature that runs the server, to
+the setting whose schema has the same word in ``front``
+(``splent_framework.params.schema``). Neither feature names the other.
 """
 
 from __future__ import annotations
@@ -80,21 +82,10 @@ def path_pattern(rule: str) -> str:
     return "".join(out).replace(r"\-", "-").strip("/")
 
 
-def front_needs(app) -> dict[str, list[str]]:
-    """What the views of ``app`` need, each need with its addresses, sorted
-    and without repeats. A need nobody has keeps an empty list."""
-    found = {need: set() for need in NEEDS}
-    for rule in app.url_map.iter_rules():
-        for need in needs_of(app.view_functions.get(rule.endpoint)):
-            found[need].add(path_pattern(rule.rule))
-    return {need: sorted(paths) for need, paths in found.items()}
-
-
 __all__ = [
     "GUARDED_FORM",
     "LONG_REQUEST",
     "NEEDS",
-    "front_needs",
     "guarded_form",
     "long_request",
     "needs_of",

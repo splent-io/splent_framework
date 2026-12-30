@@ -9,7 +9,6 @@ from flask import Flask
 from splent_framework.front import (
     GUARDED_FORM,
     LONG_REQUEST,
-    front_needs,
     guarded_form,
     long_request,
     needs_of,
@@ -71,25 +70,8 @@ def test_the_order_of_the_decorators_does_not_matter(order):
     else:
         long_request(app.route("/slow")(wrapped(slow)))
 
-    assert front_needs(app)[LONG_REQUEST] == ["slow"]
+    assert needs_of(app.view_functions["slow"]) == {LONG_REQUEST}
     assert app.test_client().get("/slow").data == b"ok"
-
-
-def test_every_address_of_a_view_is_found_and_none_of_the_others():
-    app = Flask(__name__)
-
-    @app.route("/datasets/<int:dataset_id>/publish", methods=["POST"], endpoint="new")
-    @app.route("/datasets/sync/<int:dataset_id>", methods=["POST"])
-    @long_request
-    def sync(dataset_id):
-        return "ok"
-
-    app.add_url_rule("/", view_func=view)
-
-    assert front_needs(app) == {
-        LONG_REQUEST: [r"datasets/\d+/publish", r"datasets/sync/\d+"],
-        GUARDED_FORM: [],
-    }
 
 
 @pytest.mark.parametrize(
