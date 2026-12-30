@@ -116,6 +116,29 @@ def test_what_is_not_offered_is_not_taken(kinds):
     assert [k.key for k in get_target_kinds("comments")] == ["comment", "page"]
 
 
+def test_the_owner_sets_the_terms_of_what_it_takes(flask_app):
+    clear_targets()
+    register_target(
+        "note",
+        TgNote,
+        label="Note",
+        title=str,
+        offers={
+            "comments": None,
+            "files": lambda n: {"max_files": len(n.title)},
+            "review": {"levels": 2},
+        },
+    )
+    note = target_of(TgNote(title="abc"))
+    assert note.terms("files") == {"max_files": 3}
+    assert note.terms("review") == {"levels": 2}
+    assert note.terms("comments") == {}
+    with pytest.raises(LookupError, match="does not offer credits"):
+        note.terms("credits")
+    assert [k.key for k in get_target_kinds("files")] == ["note"]
+    clear_targets()
+
+
 def test_a_row_without_id_and_an_unknown_model_are_said(kinds):
     with pytest.raises(ValueError, match="flush it first"):
         TgComment().point_at(TgNote())
@@ -194,6 +217,7 @@ def test_a_bulk_delete_says_what_went(kinds):
         ("named", TgNamed, {}, "integer primary key"),
         ("memo", TgNote, {}, "'note' already"),
         ("note", TgNote, {"offers": "comments"}, "set of words"),
+        ("note", TgNote, {"offers": {"files": 5}}, "are a dict"),
     ],
 )
 def test_a_wrong_declaration_stops_the_start(kinds, key, model, extra, said):

@@ -35,7 +35,7 @@ class TargetKind:
     title: Callable
     url: Callable | None = None
     allows: Mapping[str, Callable] = field(default_factory=dict)
-    offers: frozenset[str] = frozenset()
+    offers: Mapping[str, object] = field(default_factory=dict)
     scope: Callable | None = None
 
     @property
@@ -80,6 +80,15 @@ class Target:
     def offers(self, what: str) -> bool:
         return what in self.kind.offers
 
+    def terms(self, what: str) -> dict:
+        """On what terms it takes ``what``, as its owner set them for this
+        one: ``{"extensions": ["pdf"], "max_files": 5}``. Empty when it set
+        none. LookupError when it does not offer it."""
+        if not self.offers(what):
+            raise LookupError(f"A {self.key} does not offer {what}")
+        terms = self.kind.offers[what]
+        return dict((terms(self.item) if callable(terms) else terms) or {})
+
     def allows(self, action: str, user) -> bool:
         """Whether ``user`` may do ``action`` to it. An action its owner says
         nothing of is refused, and so is one whose answer fails. An account
@@ -106,7 +115,7 @@ def register_target(
     title: Callable,
     url: Callable | None = None,
     allows: Mapping[str, Callable] | None = None,
-    offers: Iterable[str] = (),
+    offers: Iterable[str] | Mapping[str, object] = (),
     scope: Callable | None = None,
 ) -> TargetKind:
     """Let rows of other features point at the rows of ``model``.
@@ -120,7 +129,10 @@ def register_target(
         allows: ``{action: (item, user) -> bool}``. ``view`` and ``edit``
             are the ones every feature asks; an action left out is refused.
         offers: what may hang from it, ``comments`` or ``review``, in the
-            words of the features that hang it.
+            words of the features that hang it. With a dict, each one's
+            terms: a dict, or ``(item) -> dict`` when they depend on the
+            item, ``{"files": lambda note: {"max_files": 5}}``. The feature
+            that hangs it says which terms it knows.
         scope: ``(item) -> object | None``, what it is in: the group of a
             task. Whoever has a role there has it over the item
             (splent_framework.roles.who_has).
@@ -134,12 +146,17 @@ def register_target(
         raise ValueError(f"{model.__name__} needs one integer primary key")
     if isinstance(offers, str):
         raise ValueError(f"offers is a set of words, not {offers!r}")
+    if not isinstance(offers, Mapping):
+        offers = dict.fromkeys(offers)
+    for word, terms in offers.items():
+        if not (terms is None or callable(terms) or isinstance(terms, Mapping)):
+            raise ValueError(f"The terms of {word} are a dict, not {terms!r}")
     for other in _kinds.values():
         if other.model is model and other.key != key:
             raise ValueError(f"{model.__name__} is the target {other.key!r} already")
 
     kind = TargetKind(
-        key, model, label, title, url, dict(allows or {}), frozenset(offers), scope
+        key, model, label, title, url, dict(allows or {}), dict(offers), scope
     )
     _kinds[key] = kind
 

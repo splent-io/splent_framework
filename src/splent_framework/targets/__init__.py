@@ -18,6 +18,8 @@ The owner declares it, from its ``init_feature``::
         offers={"comments"},
     )
 
+``offers`` may say on what terms, ``{"files": {"extensions": ["pdf"]}}``.
+
 The other feature keeps rows about it::
 
     class Comment(TargetMixin, db.Model):
