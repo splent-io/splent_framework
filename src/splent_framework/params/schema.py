@@ -57,10 +57,17 @@ BINDS = ("derivation", "deploy", "runtime")
 #: What the items of a list and the values of a map may be.
 ITEM_TYPES = ("str", "int", "float", "bool", "url")
 
-#: What a parameter may tell the server in front of the app, in the words of
-#: splent_framework.front. ``request_size``: a size a request has to fit, so
-#: nginx takes at least that much. Several features may each say theirs.
-FRONT_NEEDS = ("request_size",)
+#: What a parameter has to do with the server in front of the app, by type.
+#: One feature asks and another gives, in the same words, so neither names
+#: the other (splent_framework.front). ``request_size``: a request has to fit
+#: this size. ``request_limit``: the largest request the server takes, which
+#: the CLI fills with the largest of those. ``long_request`` and
+#: ``guarded_form``: the list the CLI fills with the paths of the views
+#: marked so.
+FRONT = {
+    "size": ("request_size", "request_limit"),
+    "list": ("long_request", "guarded_form"),
+}
 
 #: The fields an entry of [tool.splent.config_schema] may carry.
 FIELDS = (
@@ -533,13 +540,11 @@ def _parse_entry(feature: str, key: str, entry, config: dict) -> Param:
             "model can select"
         )
     front = entry.get("front", "")
-    if "front" in entry:
-        if front not in FRONT_NEEDS:
-            raise SchemaError(
-                f"front is {front!r}; it must be one of {', '.join(FRONT_NEEDS)}"
-            )
-        if kind != "size":
-            raise SchemaError("front applies to a size")
+    if "front" in entry and front not in FRONT.get(kind, ()):
+        raise SchemaError(
+            f"front is {front!r}; it applies to a size ({', '.join(FRONT['size'])}) "
+            f"or a list ({', '.join(FRONT['list'])})"
+        )
     for text in ("label", "help"):
         if text in entry and not isinstance(entry[text], str):
             raise SchemaError(f"{text} must be a string")

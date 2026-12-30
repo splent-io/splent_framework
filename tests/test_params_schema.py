@@ -74,8 +74,11 @@ class TestDeclaration:
             ({"type": "secret", "bind": "runtime"}, "cannot be bound at runtime"),
             ({"type": "int", "uvl": True}, "uvl applies to"),
             ({"type": "str", "uvl": True}, "uvl applies to"),
-            ({"type": "int", "front": "request_size"}, "front applies to a size"),
-            ({"type": "size", "front": "bytes"}, "it must be one of request_size"),
+            (
+                {"type": "int", "front": "request_size"},
+                "front is 'request_size'; it applies to",
+            ),
+            ({"type": "size", "front": "long_request"}, "it applies to a size"),
             ({"type": "int", "items": "int"}, "items applies to"),
             ({"type": "int", "required": "yes"}, "required must be true or false"),
             ("int", "must be a table"),
@@ -333,3 +336,12 @@ def test_a_size_says_that_a_request_has_to_fit_it():
     again = parse_schema("splent_feature_demo", {"KEY": param.as_dict()}).params["KEY"]
     assert again == param
     assert "front" not in one({"type": "size"}, {"KEY": "20M"}).as_dict()
+
+
+def test_the_words_of_the_marks_are_the_ones_a_list_takes():
+    from splent_framework.front import NEEDS
+    from splent_framework.params.schema import FRONT
+
+    assert set(FRONT["list"]) == set(NEEDS)
+    param = one({"type": "list", "front": "long_request"}, {"KEY": [r"a/\d+"]})
+    assert param.front == "long_request"
