@@ -15,16 +15,18 @@ serves them knows none::
 
 ``query(user, period_id)`` is the query of what that account may read, the
 same its screens show, or None when it reads nothing of it. ``rows(items,
-period_id)`` gives a dict for each item of a page. Only what is in ``fields``
-goes out, whatever ``rows`` gives, so a column added to a table is not
+period_id)`` gives a dict for each item of a page, where a date is a datetime
+in UTC and an amount a Decimal. Only what is in ``fields`` goes out, whatever ``rows`` gives, so a column added to a table is not
 published by accident.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-import re
+from datetime import datetime
+from decimal import Decimal
 
 __all__ = ["RecordList", "get_records", "on_records", "register_records"]
 
@@ -50,7 +52,7 @@ class RecordList:
 
     def read(self, items, period_id) -> list[dict]:
         return [
-            {name: row.get(name) for name in self.fields}
+            {name: _plain(row.get(name)) for name in self.fields}
             for row in self.rows(items, period_id)
         ]
 
@@ -83,6 +85,12 @@ def on_records(app, tell: Callable) -> None:
 
 def _of(app) -> tuple[dict, list]:
     return app.extensions.setdefault(_KEY, ({}, []))
+
+
+def _plain(value):
+    if isinstance(value, datetime):
+        return f"{value:%Y-%m-%dT%H:%M:%SZ}"
+    return float(value) if isinstance(value, Decimal) else value
 
 
 def _schema(kind) -> dict:

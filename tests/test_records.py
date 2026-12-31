@@ -1,6 +1,9 @@
 """The lists features offer to other programs, and whom a password is not
 enough for."""
 
+from datetime import datetime
+from decimal import Decimal
+
 import pytest
 from flask import Flask
 
@@ -24,6 +27,14 @@ def test_only_what_is_declared_goes_out():
     [notes] = get_records(app)
     assert notes.read([7], None) == [{"id": 7, "at": None}]
     assert notes.schema()["properties"]["at"]["format"] == "date-time"
+
+
+def test_dates_and_amounts_go_out_as_text_and_numbers():
+    app = Flask(__name__)
+    row = {"id": Decimal("1.5"), "at": datetime(2026, 12, 31, 9)}
+    _offer(app, rows=lambda items, period: [row])
+    [notes] = get_records(app)
+    assert notes.read([1], None) == [{"id": 1.5, "at": "2026-12-31T09:00:00Z"}]
 
 
 def test_whoever_serves_hears_of_all_in_any_order():
