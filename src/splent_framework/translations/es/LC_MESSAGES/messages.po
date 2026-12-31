@@ -292,3 +292,20 @@ msgstr "Volver"
 #, python-format
 msgid "%(title)s is closed. It can only be read."
 msgstr "%(title)s está cerrado. Solo se puede consultar."
+
+#: sheets.py
+msgid "The file is too big."
+msgstr "El fichero pesa demasiado."
+
+#: sheets.py
+msgid "Use a CSV."
+msgstr "Usa un CSV."
+
+#: sheets.py
+msgid "That file cannot be read as a spreadsheet."
+msgstr "Ese fichero no se puede leer como hoja de cálculo."
+
+#: sheets.py
+#, python-format
+msgid "There are more than %(number)d rows."
+msgstr "Hay más de %(number)d filas."

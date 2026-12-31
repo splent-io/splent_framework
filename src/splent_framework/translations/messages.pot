@@ -123,3 +123,20 @@ msgstr ""
 #, python-format
 msgid "%(title)s is closed. It can only be read."
 msgstr ""
+
+#: sheets.py
+msgid "The file is too big."
+msgstr ""
+
+#: sheets.py
+msgid "Use a CSV."
+msgstr ""
+
+#: sheets.py
+msgid "That file cannot be read as a spreadsheet."
+msgstr ""
+
+#: sheets.py
+#, python-format
+msgid "There are more than %(number)d rows."
+msgstr ""
