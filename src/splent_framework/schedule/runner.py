@@ -57,7 +57,14 @@ def minute_key(when: datetime) -> str:
 
 
 def run_job(
-    job, store, *, minute: datetime | None = None, echo=None, report=None, manual=False
+    job,
+    store,
+    *,
+    minute: datetime | None = None,
+    echo=None,
+    report=None,
+    manual=False,
+    environ=None,
 ):
     """Run ``job`` once, now, unless it is running already or already ran
     for ``minute``. Returns its outcome, or None when it did not start.
@@ -74,7 +81,7 @@ def run_job(
         logger.info("[schedule] %s is running already, or ran for %s.", job.id, key)
         return None
     command = splent_command() + job.argv()
-    env = dict(os.environ, SPLENT_SCHEDULED_JOB=job.id)
+    env = dict(os.environ, SPLENT_SCHEDULED_JOB=job.id, **(environ or {}))
     started = time.time()
     tail: collections.deque = collections.deque(maxlen=TAIL)
     logger.info("[schedule] %s starts: splent %s", job.id, " ".join(job.argv()))
@@ -171,6 +178,7 @@ class Scheduler:
         ttl=90.0,
         clock=None,
         zone=UTC,
+        environ=None,
     ):
         self.schedule = schedule
         self.store = store
@@ -182,6 +190,8 @@ class Scheduler:
         # is a time on ``zone``.
         self.clock = clock or (lambda: datetime.now(UTC))
         self.zone = zone
+        #: What its jobs find in their environment besides this process's.
+        self.environ = environ
         self.identity = f"{socket.gethostname()}:{os.getpid()}"
         self._last: datetime | None = None
         self._running: set[str] = set()
@@ -253,7 +263,13 @@ class Scheduler:
 
     def _run(self, job, minute) -> None:
         try:
-            run_job(job, self.store, minute=minute, report=self.report)
+            run_job(
+                job,
+                self.store,
+                minute=minute,
+                report=self.report,
+                environ=self.environ,
+            )
         except Exception:  # noqa: BLE001 - one job never stops the loop
             logger.exception("[schedule] %s could not run.", job.id)
         finally:

@@ -128,7 +128,9 @@ class FeatureCache:
         self.shared = shared
 
     def _key(self, key: str) -> str:
-        return f"{self.namespace}:{key}"
+        from splent_framework.instances.settings import scoped
+
+        return scoped(f"{self.namespace}:{key}")
 
     @property
     def available(self) -> bool:

@@ -43,6 +43,8 @@ from splent_framework.configuration.default_config import operator_settings
 from splent_framework.configuration.product_environment import apply_product_config
 from splent_framework.configuration.layers import ENVIRONMENT, carry_drift
 from splent_framework.api import init_app as init_api
+from splent_framework.instances.front import init_front
+from splent_framework.instances.settings import move_data, move_sessions
 from splent_framework.keys import init_app as init_keys
 from splent_framework.sitemap import init_app as init_sitemap
 from splent_framework.storage import init_app as init_storage
@@ -95,6 +97,9 @@ _PIPELINE = [
         "config",
         lambda app, **kw: ConfigManager.init_app(app, kw.get("config_name")),
     ),
+    # The database, the files and the key of the instance the app is of,
+    # before anything opens them (instances/__init__.py).
+    ("instance", lambda app, **kw: move_data(app)),
     # Straight after config, because everything that reads a client address
     # (rate limits, audit trails, logs) has to see the same answer, and the
     # answer is decided by the WSGI middleware rather than by any of them.
@@ -137,6 +142,7 @@ _PIPELINE = [
     ("storage", lambda app, **kw: init_storage(app)),
     # After the features, which register their public pages in init_feature.
     ("sitemap", lambda app, **kw: init_sitemap(app)),
+    ("instance_sessions", lambda app, **kw: move_sessions(app)),
     ("sessions", lambda app, **kw: SessionManager(app)),
     # The session cookie is written by the interface the session feature
     # installed, after every after-request hook, so it is wrapped here.
@@ -175,6 +181,8 @@ _PIPELINE = [
     # defaults (SameSite, HttpOnly) come from Config already; its fallback
     # only matters for a product config that does not inherit from it.
     ("csrf", lambda app, **kw: CSRFManager(app)),
+    # Under the probes, which are of the product and not of an instance.
+    ("instances", lambda app, **kw: init_front(app, kw.get("config_name"))),
     # The very last, so its middleware wraps every other one and a probe
     # reaches neither a feature's hook nor the session (health_manager.py).
     ("health", lambda app, **kw: HealthManager.init_app(app)),

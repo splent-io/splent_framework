@@ -13,6 +13,8 @@
 # (tests, reload) does not duplicate entries. Not thread-safe for writes — do
 # not call register_nav_item() from request handlers.
 
+from flask import has_request_context, request
+
 _nav_items: dict = {}
 
 
@@ -45,6 +47,15 @@ def register_nav_item(
     }
 
 
+def _here(href: str) -> str:
+    """A path of the product, under the address the product is served at."""
+    root = request.script_root if has_request_context() else ""
+    ours = href.startswith("/") and not href.startswith("//")
+    if not root or not ours or f"{href}/".startswith(f"{root}/"):
+        return href
+    return root + href
+
+
 def resolve_children(item: dict) -> list:
     """The rendered sub-entries of a nav item: ``[{"label", "href"}, …]``.
 
@@ -70,7 +81,11 @@ def resolve_children(item: dict) -> list:
         href = child.get("href")
         if label and href:
             out.append(
-                {"label": label, "href": href, "current": bool(child.get("current"))}
+                {
+                    "label": label,
+                    "href": _here(href),
+                    "current": bool(child.get("current")),
+                }
             )
     return out
 
@@ -78,7 +93,8 @@ def resolve_children(item: dict) -> list:
 def get_nav_items() -> list:
     """All declared nav entries, sorted by (order, label)."""
     return sorted(
-        _nav_items.values(), key=lambda i: (i.get("order", 100), i.get("label", ""))
+        ({**item, "href": _here(item["href"])} for item in _nav_items.values()),
+        key=lambda i: (i.get("order", 100), i.get("label", "")),
     )
 
 

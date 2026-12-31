@@ -14,6 +14,7 @@ import os
 import threading
 
 from splent_framework import schedule
+from splent_framework.instances.settings import VARIABLE, instances_on
 from splent_framework.managers.config_manager import resolve_config_name
 from splent_framework.managers.health_manager import register_readiness_listener
 
@@ -39,6 +40,9 @@ class ScheduleManager:
         for error in built.errors:
             logger.error("[schedule] %s The job is left out.", error)
         enabled = schedule.enabled_for(resolve_config_name(config_name))
+        if instances_on(app) and not app.config.get(VARIABLE):
+            # The front has nothing of its own: each instance runs its jobs.
+            enabled = False
         try:
             zone, zone_name = schedule.zone_for(app)
         except schedule.TimezoneError as exc:
@@ -96,6 +100,7 @@ def start_once(app) -> None:
             tick=schedule.TICK,
             ttl=schedule.TTL,
             zone=state.zone,
+            environ={VARIABLE: name} if (name := app.config.get(VARIABLE)) else None,
         )
         state._scheduler = scheduler
         scheduler.run_forever()

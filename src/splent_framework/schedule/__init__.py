@@ -150,6 +150,9 @@ def store_for(app):
     a folder in the container's temporary directory."""
     product = os.getenv("SPLENT_APP") or app.import_name.split(".")[0]
     config = app.config
+    if config.get("SPLENT_INSTANCE"):
+        # Each instance has its own jobs, and its own leader.
+        product = f"{product}:{config['SPLENT_INSTANCE']}"
     url = (
         config.get("SCHEDULE_REDIS_URL")
         or config.get("TASKS_REDIS_URL")

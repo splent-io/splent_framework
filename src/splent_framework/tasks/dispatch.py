@@ -133,6 +133,11 @@ def state_of(app) -> _State:
         elif settings.mode == "thread":
             backend = ThreadBackend(app, store, settings.workers)
         else:
+            if app.config.get("SPLENT_INSTANCE"):
+                raise RuntimeError(
+                    "TASKS_MODE is rq, whose worker is of one product, and this "
+                    "one has instances (SPLENT_INSTANCES). Use thread."
+                )
             if not settings.redis_url:
                 raise RuntimeError(
                     "TASKS_MODE is rq, but there is no Redis to queue in. Add a "

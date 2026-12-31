@@ -89,6 +89,13 @@ def client_ip() -> str:
     return request.remote_addr or "unknown"
 
 
+def _of_here(key: str) -> str:
+    """The memory of the process is of every instance it serves."""
+    from splent_framework.instances.settings import scoped
+
+    return scoped(key)
+
+
 def bucket_key(*parts) -> str:
     """A fixed length key from what the caller sent, never the text itself,
     so what a caller can make this module hold does not depend on it. The
@@ -443,7 +450,7 @@ class SharedThrottle:
                 if len(expiries) < self.max_attempts:
                     return 0
                 return self._wait(expiries, now)
-        return self._memory.retry_after(key, now)
+        return self._memory.retry_after(_of_here(key), now)
 
     def _wait(self, expiries: list[int], now: float) -> int:
         # The newest max_attempts events, newest first: when the last of them
@@ -481,7 +488,7 @@ class SharedThrottle:
             else:
                 _database_answered(store.table.name)
                 return wait
-        return self._memory.take(key, now)
+        return self._memory.take(_of_here(key), now)
 
     def state(self, key: str, now: float | None = None) -> tuple[int, int]:
         """(events that count, at most max_attempts; seconds until the
@@ -498,7 +505,7 @@ class SharedThrottle:
                 return len(expiries), max(
                     1, min(math.ceil(expiries[-1] - now), self.window_seconds)
                 )
-        return self._memory.state(key, now)
+        return self._memory.state(_of_here(key), now)
 
     def record(self, key: str, now: float | None = None) -> None:
         if self.max_attempts <= 0:
@@ -519,7 +526,7 @@ class SharedThrottle:
             else:
                 _database_answered(store.table.name)
                 return
-        self._memory.record(key, now)
+        self._memory.record(_of_here(key), now)
 
     record_failure = record
 
@@ -539,7 +546,7 @@ class SharedThrottle:
                     )
             else:
                 _database_answered(store.table.name)
-        self._memory.clear(key)
+        self._memory.clear(_of_here(key))
 
     def reset(self) -> None:
         """Forget what this process counted on its own. For tests."""

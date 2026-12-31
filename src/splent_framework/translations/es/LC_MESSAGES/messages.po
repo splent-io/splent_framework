@@ -287,3 +287,8 @@ msgstr "Imprimir o guardar en PDF"
 #: papers.py
 msgid "Back"
 msgstr "Volver"
+
+#: instances/settings.py
+#, python-format
+msgid "%(title)s is closed. It can only be read."
+msgstr "%(title)s está cerrado. Solo se puede consultar."

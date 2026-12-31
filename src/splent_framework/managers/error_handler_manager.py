@@ -21,7 +21,7 @@ FORBIDDEN_PAGE = """{% extends layout %}
     <p class="display-4 fw-bold mb-2" aria-hidden="true">403</p>
     <h1 class="h3 mb-3">{{ title }}</h1>
     <p class="text-muted mb-4">{{ text }}</p>
-    <a href="/" class="btn btn-primary">{{ back }}</a>
+    <a href="{{ request.script_root }}/" class="btn btn-primary">{{ back }}</a>
 </div>
 {% endblock %}
 """

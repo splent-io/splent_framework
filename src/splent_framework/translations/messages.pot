@@ -118,3 +118,8 @@ msgstr ""
 #: papers.py
 msgid "Back"
 msgstr ""
+
+#: instances/settings.py
+#, python-format
+msgid "%(title)s is closed. It can only be read."
+msgstr ""

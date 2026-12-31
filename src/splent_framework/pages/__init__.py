@@ -76,7 +76,7 @@ class PageOf:
         """This address on ``page``, with the request's other arguments."""
         args = request.args.to_dict(flat=False) if has_request_context() else {}
         args["page"] = [str(page)]
-        path = request.path if has_request_context() else ""
+        path = request.script_root + request.path if has_request_context() else ""
         return f"{path}?{urlencode(args, doseq=True)}"
 
 

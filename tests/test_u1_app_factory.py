@@ -16,6 +16,7 @@ DOCUMENTED_SEQUENCE = [
     "product_environment",
     "namespaces",
     "config",
+    "instance",
     "proxies",
     "security_headers",
     "cookie_security",
@@ -31,6 +32,7 @@ DOCUMENTED_SEQUENCE = [
     "ui",
     "storage",
     "sitemap",
+    "instance_sessions",
     "sessions",
     "session_cookies",
     "operator_settings",
@@ -39,6 +41,7 @@ DOCUMENTED_SEQUENCE = [
     "tasks",
     "schedule",
     "csrf",
+    "instances",
     "health",
 ]
 
