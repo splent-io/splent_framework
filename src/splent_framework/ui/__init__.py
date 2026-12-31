@@ -21,7 +21,8 @@
 #
 # SPLENT.fetch and SPLENT.json call the site with the page's CSRF token
 # (data-csrf, below) and read its errors; SPLENT.notify shows a notice and
-# data-busy marks a button at work (see static/splent-ui.js).
+# data-busy marks a button at work (see static/splent-ui.js). data-draft on a
+# form keeps what is being written until it is saved (drafts.py).
 
 from flask import Blueprint, current_app, render_template_string
 from markupsafe import Markup
@@ -30,6 +31,7 @@ from splent_framework.hooks.template_hooks import (
     get_template_hooks,
     register_template_hook,
 )
+from splent_framework.ui import drafts
 
 BLUEPRINT = "splent_ui"
 
@@ -45,6 +47,11 @@ _SCRIPT = (
     ' data-reveal-hide="{{ _("Hide password") }}"'
     ' data-failed="{{ _("Something went wrong. Try again.") }}"'
     ' data-close="{{ _("Close") }}"'
+    ' data-draft="{{ _("You left something unsaved here on {when}.") }}"'
+    ' data-draft-recover="{{ _("Recover it") }}"'
+    ' data-draft-discard="{{ _("Discard it") }}"'
+    ' data-owner="{{ current_user.get_id() if current_user is defined'
+    " and current_user.is_authenticated else '' }}\""
     " data-csrf=\"{{ csrf_token() if csrf_token is defined else '' }}\"></script>"
 )
 
@@ -66,5 +73,6 @@ def init_app(app) -> None:
                 static_url_path="/splent/ui",
             )
         )
+        drafts.init_app(app)
     if ui_script not in get_template_hooks("layout.scripts"):
         register_template_hook("layout.scripts", ui_script, order=1)

@@ -268,3 +268,14 @@ msgstr "Cerrado desde el %(date)s"
 msgid "Period"
 msgstr "Periodo"
 
+#: ui/__init__.py
+msgid "You left something unsaved here on {when}."
+msgstr "Dejaste algo sin guardar aquí el {when}."
+
+#: ui/__init__.py
+msgid "Recover it"
+msgstr "Recuperarlo"
+
+#: ui/__init__.py
+msgid "Discard it"
+msgstr "Descartarlo"

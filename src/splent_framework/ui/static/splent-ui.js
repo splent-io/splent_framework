@@ -37,6 +37,13 @@
 // work while the form is sent: disabled, aria-busy and a spinner, with the
 // words of data-busy when it has some. A page the browser brings back from
 // its history has it ready again.
+//
+// data-draft on a form keeps in this browser what is being written, for whoever
+// is signed in, and offers it back when they return and it was not saved. Its
+// value names the draft, else the address of the page does. A field with
+// data-draft-skip is left out, as passwords, files and hidden ones are. The
+// server says when it was saved (drafts.py): a form that is sent and answered
+// with a redirect was, and one answered with a page was not.
 (function () {
     'use strict';
 
@@ -51,6 +58,9 @@
         hide: script?.dataset.revealHide || 'Hide password',
         failed: script?.dataset.failed || 'Something went wrong. Try again.',
         close: script?.dataset.close || 'Close',
+        draft: script?.dataset.draft || 'You left something unsaved here on {when}.',
+        recover: script?.dataset.draftRecover || 'Recover it',
+        discard: script?.dataset.draftDiscard || 'Discard it',
     };
     const CSRF = script?.dataset.csrf
         || document.querySelector('input[name="csrf_token"]')?.value || '';
@@ -390,6 +400,125 @@
         if (!event.persisted) return;
         document.querySelectorAll('[data-busy][aria-busy="true"]').forEach((button) => busy(button, false));
     });
+
+    // Drafts. A browser that keeps nothing (a private window, a full store)
+    // goes on without them.
+    const DRAFTS = 'splent.draft:';
+    const DRAFT_DAYS = 7;
+    const owner = script?.dataset.owner || '';
+
+    function store(work) {
+        try { return work(window.localStorage); } catch { return null; }
+    }
+
+    function drafts() {
+        return store((s) => Object.keys(s).filter((key) => key.startsWith(DRAFTS))) || [];
+    }
+
+    function readDraft(key) {
+        try { return JSON.parse(store((s) => s.getItem(key))); } catch { return null; }
+    }
+
+    function tidyDrafts() {
+        const done = (store(() => document.cookie) || '').split('; ').find((c) => c.startsWith('splent_draft_done='));
+        const saved = done && decodeURIComponent(done.slice(done.indexOf('=') + 1));
+        if (done) document.cookie = 'splent_draft_done=; Max-Age=0; Path=/; SameSite=Lax';
+        const oldest = Date.now() - DRAFT_DAYS * 86400000;
+        drafts().forEach((key) => {
+            // Somebody else's are not left in a computer they share.
+            const foreign = owner && !key.startsWith(`${DRAFTS}${owner}:`);
+            const gone = saved === '*' || (saved && key === `${DRAFTS}${owner}:${saved}`);
+            if (foreign || gone || !(readDraft(key)?.at > oldest)) store((s) => s.removeItem(key));
+        });
+    }
+
+    function draftFields(form) {
+        return Array.from(form.elements).filter((field) => field.name
+            && !['hidden', 'password', 'file', 'submit', 'button', 'reset', 'image'].includes(field.type)
+            && field.tagName !== 'FIELDSET' && !('draftSkip' in field.dataset));
+    }
+
+    function valueOf(field) {
+        if (field.type === 'checkbox' || field.type === 'radio') return field.checked;
+        if (field.type === 'select-multiple') return Array.from(field.options, (o) => o.selected);
+        return field.value;
+    }
+
+    function setValue(field, value) {
+        if (field.type === 'checkbox' || field.type === 'radio') field.checked = value;
+        else if (field.type === 'select-multiple') Array.from(field.options).forEach((o, i) => { o.selected = Boolean(value[i]); });
+        else field.value = value;
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        field.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    // Each field by its name, its own value when it is one of several, and its turn.
+    function written(form) {
+        const seen = {};
+        return Object.fromEntries(draftFields(form).map((field) => {
+            const name = ['checkbox', 'radio'].includes(field.type) ? `${field.name}=${field.value}` : field.name;
+            seen[name] = (seen[name] || 0) + 1;
+            return [`${name}#${seen[name]}`, valueOf(field)];
+        }));
+    }
+
+    function recover(form, values) {
+        const names = Object.keys(written(form));
+        draftFields(form).forEach((field, i) => {
+            if (names[i] in values) setValue(field, values[names[i]]);
+        });
+    }
+
+    function offer(form, draft, key) {
+        const bar = element('div', 'alert alert-info d-flex flex-wrap align-items-center gap-3 mb-4');
+        bar.setAttribute('role', 'status');
+        const when = new Date(draft.at).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'long', timeStyle: 'short' });
+        const yes = element('button', 'btn btn-sm btn-primary', TEXT.recover);
+        const no = element('button', 'btn btn-sm btn-outline-secondary', TEXT.discard);
+        yes.type = no.type = 'button';
+        yes.addEventListener('click', () => { bar.remove(); recover(form, draft.values); });
+        no.addEventListener('click', () => {
+            bar.remove();
+            // What was typed since stays.
+            if (readDraft(key)?.at === draft.at) store((s) => s.removeItem(key));
+        });
+        bar.append(element('span', 'flex-grow-1', TEXT.draft.replace('{when}', when)), yes, no);
+        form.prepend(bar);
+    }
+
+    function keepDraft(form) {
+        const name = form.dataset.draft || window.location.pathname;
+        const key = `${DRAFTS}${owner}:${name}`;
+        const before = JSON.stringify(written(form));
+        const draft = readDraft(key);
+        if (draft && JSON.stringify(draft.values) !== before) offer(form, draft, key);
+        let waiting = 0;
+        const save = () => {
+            clearTimeout(waiting);
+            waiting = 0;
+            const values = written(form);
+            store((s) => s.setItem(key, JSON.stringify({ at: Date.now(), values })));
+        };
+        form.addEventListener('input', () => {
+            clearTimeout(waiting);
+            waiting = setTimeout(save, 400);
+        });
+        window.addEventListener('pagehide', () => { if (waiting) save(); });
+        form.addEventListener('submit', () => {
+            save();
+            let mark = form.querySelector('input[name="_draft"]');
+            if (!mark) {
+                mark = element('input');
+                mark.type = 'hidden';
+                mark.name = '_draft';
+                form.append(mark);
+            }
+            mark.value = name;
+        });
+    }
+
+    tidyDrafts();
+    if (owner) document.querySelectorAll('form[data-draft]').forEach(keepDraft);
 
     window.SPLENT = Object.assign(window.SPLENT || {}, {
         fetch: splentFetch,

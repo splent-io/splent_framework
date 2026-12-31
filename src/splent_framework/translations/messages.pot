@@ -98,3 +98,15 @@ msgstr ""
 #: admin/panel.py
 msgid "Order"
 msgstr ""
+
+#: ui/__init__.py
+msgid "You left something unsaved here on {when}."
+msgstr ""
+
+#: ui/__init__.py
+msgid "Recover it"
+msgstr ""
+
+#: ui/__init__.py
+msgid "Discard it"
+msgstr ""
