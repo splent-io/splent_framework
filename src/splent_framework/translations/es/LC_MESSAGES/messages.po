@@ -279,3 +279,11 @@ msgstr "Recuperarlo"
 #: ui/__init__.py
 msgid "Discard it"
 msgstr "Descartarlo"
+
+#: papers.py
+msgid "Print or save as PDF"
+msgstr "Imprimir o guardar en PDF"
+
+#: papers.py
+msgid "Back"
+msgstr "Volver"

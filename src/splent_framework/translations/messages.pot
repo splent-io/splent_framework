@@ -110,3 +110,11 @@ msgstr ""
 #: ui/__init__.py
 msgid "Discard it"
 msgstr ""
+
+#: papers.py
+msgid "Print or save as PDF"
+msgstr ""
+
+#: papers.py
+msgid "Back"
+msgstr ""
