@@ -96,6 +96,11 @@ def move_data(app) -> None:
 
     config["SPLENT_STORAGE_DIR"] = os.path.join(storage_root(app), "instances", name)
     app.instance_path = os.path.join(app.instance_path, "instances", name)
+    protected = config.get("PROTECTED_UPLOADS_DIR") or os.getenv(
+        "PROTECTED_UPLOADS_DIR"
+    )
+    if protected:
+        config["PROTECTED_UPLOADS_DIR"] = os.path.join(protected, "instances", name)
     key = config.get("SECRET_KEY")
     if key:
         key = key.encode() if isinstance(key, str) else key

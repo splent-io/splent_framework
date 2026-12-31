@@ -295,3 +295,10 @@ def test_a_command_goes_to_each_one_that_is_used(site, make, monkeypatch):
         assert making.in_each(make(), "db:upgrade") == {}
     assert making.in_each(make(SPLENT_INSTANCES="false"), "db:upgrade") == {}
     assert told == []
+
+
+def test_the_protected_files_are_of_each_one(make, monkeypatch):
+    monkeypatch.setenv("PROTECTED_UPLOADS_DIR", "/kept")
+    with building("2026"):
+        assert make().config["PROTECTED_UPLOADS_DIR"].endswith("2026")
+    assert "PROTECTED_UPLOADS_DIR" not in make().config
