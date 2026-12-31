@@ -17,6 +17,7 @@ from splent_framework.decisions import (
     OwnRequest,
     answer,
     hand_in,
+    hand_over,
     authors_of,
     has_reviewer,
     may_review,
@@ -87,6 +88,14 @@ def test_one_waits_at_a_time_and_another_may_follow():
     db.session.commit()
     assert _asked(by=EVA).waits
     assert DcLoan.query.count() == 3
+
+
+def test_a_decision_and_the_next_step_in_one_go():
+    first = _asked()
+    first.approve(EVA)
+    following = DcLoan(book="Dune").ask(first.requested_by_id)
+    db.session.commit()
+    assert first.status == "approved" and following.waits
 
 
 def test_without_a_subject_there_is_no_limit():
@@ -210,6 +219,11 @@ def test_what_is_handed_in_gets_its_answer(flask_app):
     register_reviewer(lambda *_: None, may=lambda item, user: user is EVA)
     assert may_review(loan, EVA) and not may_review(loan, ANA)
     assert not may_review(loan, None)
+    hand_over(loan, ANA)
+    moved = []
+    register_reviewer(lambda *_: None, moved=lambda *what: moved.append(what))
+    hand_over(loan, ANA)
+    assert moved == [(loan, ANA)]
     offers = {"review": {**offers["review"], "authors": lambda loan: [7]}}
     register_target("loan", DcLoan, label="Loan", title=str, offers=offers)
     assert authors_of(loan) == {7}

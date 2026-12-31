@@ -103,7 +103,10 @@ class DecisionMixin:
         with session.no_autoflush:
             # Not locked: two that lock a key nobody has yet block each other.
             waiting = key and session.scalar(select(cls).where(cls.pending_key == key))
-            if waiting and waiting.lapsed:
+            if waiting and waiting.status != PENDING:
+                # Decided a moment ago, and this is the next step of the same.
+                session.flush([waiting])
+            elif waiting and waiting.lapsed:
                 waiting._lock()
                 if waiting.lapsed:
                     waiting._close(EXPIRED, at=waiting.expires_at)
