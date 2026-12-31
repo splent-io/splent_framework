@@ -1,5 +1,5 @@
 """
-FeatureLoadOrderResolver — topological sort of features based on UVL constraints.
+FeatureLoadOrderResolver: what each feature loads after.
 
 Directly applies the ACTREQ activation principle from:
   "We're Not Gonna Break It! Consistency-Preserving Operators for Efficient
@@ -29,6 +29,13 @@ Algorithm
 
 4. Return the original pyproject entries reordered by the sorted indices.
 
+What each feature requires counts as well: ``requires``, read from
+[tool.splent.contract.requires].features, adds the edge required -> requirer.
+So a model says nothing about loading, only which products make sense. Two
+features that require each other have no right order between them. The edge
+that would close the circle is left out with a warning, and a product that
+starts does not stop doing so because of it.
+
 Refinements count too. A refiner always loads after the feature it refines.
 The caller passes ``refines`` ({refiner package: base package}), read from
 the same metadata the refinement registry uses (each feature's pyproject.toml
@@ -37,16 +44,14 @@ pair whose two features are active adds the edge base -> refiner, with or
 without a UVL.
 
 Falls back to the original pyproject.toml order (with a debug log) when no
-edge applies to the active feature set, that is with no UVL file (or none on
-disk), no UVL constraint between active features and no refinement between
-them.
+edge applies to the active feature set.
 """
 
 import heapq
 import logging
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from splent_framework.managers.feature_loader import FeatureEntryParser, FeatureError
@@ -54,19 +59,44 @@ from splent_framework.managers.feature_loader import FeatureEntryParser, Feature
 logger = logging.getLogger(__name__)
 
 
+def required_package(entry: str) -> str:
+    """The package an entry of ``requires.features`` names: ``auth``,
+    ``splent_io/splent_feature_auth`` and ``auth>=1.2`` are the same one."""
+    name = re.split(r"[\s<>=!~@;\[]", entry.strip(), maxsplit=1)[0]
+    name = name.rsplit("/", 1)[-1]
+    if name and not name.startswith("splent_feature_"):
+        name = f"splent_feature_{name}"
+    return name
+
+
+def _reaches(graph: Mapping[str, list[str]], start: str, end: str) -> bool:
+    """Whether *end* already loads after *start*."""
+    seen, stack = {start}, [start]
+    while stack:
+        pkg = stack.pop()
+        if pkg == end:
+            return True
+        for later in graph[pkg]:
+            if later not in seen:
+                seen.add(later)
+                stack.append(later)
+    return False
+
+
 class FeatureLoadOrderResolver:
     """
     Resolve the correct load order for features declared in pyproject.toml.
 
-    If feature A declares 'A => B' in the UVL (A requires B), B is guaranteed
-    to be loaded before A, and a refiner is loaded after the feature it
-    refines.  Independent features preserve their original pyproject.toml
+    If feature A requires B, in its contract or as 'A => B' in the UVL, B is
+    loaded before A, and a refiner is loaded after the feature it refines.  Independent features preserve their original pyproject.toml
     order (stable sort).
 
     Usage::
 
         resolver = FeatureLoadOrderResolver()
-        ordered = resolver.resolve(features_raw, uvl_path, refines=refines)
+        ordered = resolver.resolve(
+            features_raw, uvl_path, refines=refines, requires=requires
+        )
     """
 
     def __init__(self, parser: FeatureEntryParser | None = None) -> None:
@@ -82,14 +112,17 @@ class FeatureLoadOrderResolver:
         uvl_path: str | None,
         *,
         refines: Mapping[str, str] | None = None,
+        requires: Mapping[str, Iterable[str]] | None = None,
     ) -> list[str]:
-        """Return *features_raw* reordered to respect UVL constraints and refinements.
+        """Return *features_raw* with each feature after what it needs.
 
         Args:
             features_raw: Raw feature entries from pyproject.toml.
             uvl_path:     Absolute path to the product's .uvl file, or None.
             refines:      {refiner package name: base package name}, from each
                           feature's refinement metadata. Optional.
+            requires:     {package name: the packages its contract requires}.
+                          Optional.
 
         Returns:
             Reordered list. Independent features keep their original order.
@@ -108,20 +141,24 @@ class FeatureLoadOrderResolver:
             constraints = self._parse_constraints(uvl_text)
         elif uvl_path:
             logger.debug(
-                "UVL not found at %s. Only refinements order the features.",
+                "UVL not found at %s. It orders no feature.",
                 uvl_path,
             )
 
-        if not constraints and not refines:
+        if not constraints and not refines and not requires:
             return features_raw
 
         ordered = self._topological_sort(
-            features_raw, package_map, constraints, refines=refines
+            features_raw,
+            package_map,
+            constraints,
+            refines=refines,
+            requires=requires,
         )
         if ordered != features_raw:
             reordered = [self._parser.parse(e).name for e in ordered]
             logger.info(
-                "Feature load order resolved by UVL constraints and refinements: %s",
+                "Feature load order resolved: %s",
                 reordered,
             )
         return ordered
@@ -173,11 +210,11 @@ class FeatureLoadOrderResolver:
         uvl_path: str | None,
         *,
         refines: Mapping[str, str] | None = None,
+        requires: Mapping[str, Iterable[str]] | None = None,
     ) -> dict[str, list[str]]:
         """The entries each entry of *features_raw* must come after.
 
-        The same edges :meth:`resolve` orders by (UVL ``A => B`` and
-        refinements), keyed by raw entry and limited to the active features.
+        The same edges :meth:`resolve` orders by, keyed by raw entry and limited to the active features.
         Two entries with no path between them can start at the same time.
         """
         package_map: dict[str, str] = {}
@@ -188,7 +225,9 @@ class FeatureLoadOrderResolver:
             constraints = self._parse_constraints(uvl_text)
         entry_of = {self._parser.parse(e).name: e for e in features_raw}
         pkg_to_index = {pkg: i for i, pkg in enumerate(entry_of)}
-        graph, _ = self._edges(pkg_to_index, package_map, constraints, refines)
+        graph, _ = self._edges(
+            pkg_to_index, package_map, constraints, refines, requires
+        )
         result: dict[str, list[str]] = {e: [] for e in features_raw}
         for required, dependents in graph.items():
             for dependent in dependents:
@@ -201,6 +240,7 @@ class FeatureLoadOrderResolver:
         package_map: Mapping[str, str],
         constraints: list[tuple[str, str]],
         refines: Mapping[str, str] | None,
+        requires: Mapping[str, Iterable[str]] | None = None,
     ) -> tuple[dict[str, list[str]], list[tuple[str, str]]]:
         """``graph[B] = [A, ...]``: A loads after B. Also the refinement pairs.
 
@@ -233,6 +273,22 @@ class FeatureLoadOrderResolver:
                 base_pkg,
                 refiner_pkg,
             )
+
+        for pkg in pkg_to_index:
+            for required in (requires or {}).get(pkg, ()):
+                if required == pkg or required not in pkg_to_index:
+                    continue
+                if pkg in graph[required]:
+                    continue
+                if _reaches(graph, pkg, required):
+                    logger.warning(
+                        "%s requires %s, which already loads after it. Remove "
+                        "one of the two requirements.",
+                        pkg,
+                        required,
+                    )
+                    continue
+                graph[required].append(pkg)
         return graph, refinement_edges
 
     # ------------------------------------------------------------------
@@ -246,6 +302,7 @@ class FeatureLoadOrderResolver:
         constraints: list[tuple[str, str]],  # [(requirer_short, required_short)]
         *,
         refines: Mapping[str, str] | None = None,  # {refiner_pkg → base_pkg}
+        requires: Mapping[str, Iterable[str]] | None = None,
     ) -> list[str]:
         """Stable Kahn topological sort over *features_raw*.
 
@@ -281,7 +338,7 @@ class FeatureLoadOrderResolver:
         pkg_to_short: dict[str, str] = {v: k for k, v in package_map.items()}
 
         graph, refinement_edges = self._edges(
-            pkg_to_index, package_map, constraints, refines
+            pkg_to_index, package_map, constraints, refines, requires
         )
         in_degree: dict[str, int] = {pkg: 0 for pkg in pkg_to_index}
         for dependents in graph.values():

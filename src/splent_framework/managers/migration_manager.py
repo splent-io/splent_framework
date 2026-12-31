@@ -200,13 +200,14 @@ class MigrationManager:
 
         parser = FeatureEntryParser()
         resolver = FeatureLoadOrderResolver(parser)
-        # The boot's order: UVL constraints plus each refiner after the
-        # feature it refines (a refiner's first migration alters its base's
+        # The boot's order: each feature after what it requires and each
+        # refiner after the feature it refines (a refiner's first migration alters its base's
         # tables, so the base must migrate first).
         ordered = resolver.resolve(
             features_raw,
             uvl_file,
             refines=FeatureManager.read_refines(product_dir, features_raw),
+            requires=FeatureManager.read_requires(product_dir, features_raw),
         )
 
         result: dict[str, str] = {}

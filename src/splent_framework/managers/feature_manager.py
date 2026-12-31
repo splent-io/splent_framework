@@ -24,7 +24,10 @@ from splent_framework.managers.feature_loader import (
     FeatureLoader,
     FeatureRef,  # re-exported for backward compatibility
 )
-from splent_framework.managers.feature_order import FeatureLoadOrderResolver
+from splent_framework.managers.feature_order import (
+    FeatureLoadOrderResolver,
+    required_package,
+)
 from splent_framework.refinement.registry import (
     RefinementEntry,
     get_registry,
@@ -72,6 +75,8 @@ class _Contracts:
     params: dict[str, FeatureParams] = field(default_factory=dict)
     # package name -> its [tool.splent.schedule], raw (None without one)
     schedules: dict[str, object] = field(default_factory=dict)
+    # package name -> the packages its contract requires
+    requires: dict[str, list[str]] = field(default_factory=dict)
     # features found in no source
     missing: list[str] = field(default_factory=list)
 
@@ -87,12 +92,23 @@ class _Contracts:
         return pairs
 
 
+def _required_packages(requires: object) -> list[str]:
+    """The packages of a raw [tool.splent.contract.requires]. The CLI reports
+    one that is malformed; here it orders nothing."""
+    features = requires.get("features") if isinstance(requires, dict) else None
+    if not isinstance(features, list):
+        return []
+    names = [required_package(entry) for entry in features if isinstance(entry, str)]
+    return [name for name in names if name]
+
+
 class FeatureManager:
     """
     Load and register all features declared in the active product's pyproject.toml.
 
     Load order is determined by the UVL constraints file: if the UVL declares
-    'A => B' (A requires B), B is guaranteed to load before A.  A refiner
+    'A => B' (A requires B), B is guaranteed to load before A, and so is what
+    the contract of A requires.  A refiner
     always loads after the feature it refines, UVL or not.  Otherwise the
     order from pyproject.toml is preserved.
 
@@ -162,7 +178,10 @@ class FeatureManager:
         # ── Refinement metadata, read once: it orders and it validates ──
         contracts = self._read_contracts(product_dir, features_raw)
         ordered = self._order_resolver.resolve(
-            features_raw, uvl_path, refines=contracts.refines()
+            features_raw,
+            uvl_path,
+            refines=contracts.refines(),
+            requires=contracts.requires,
         )
 
         # ── Parameters: declared before any feature loads ───────────────
@@ -232,6 +251,15 @@ class FeatureManager:
         """
         manager = cls(None, strict=False)
         return manager._read_contracts(product_dir, entries).refines()
+
+    @classmethod
+    def read_requires(
+        cls, product_dir: str, entries: list[str]
+    ) -> dict[str, list[str]]:
+        """{package: the packages its contract requires}, read and passed on
+        as :meth:`read_refines` is, for ``resolve(..., requires=...)``."""
+        manager = cls(None, strict=False)
+        return manager._read_contracts(product_dir, entries).requires
 
     def get_features(self) -> list[str]:
         """Return the raw feature entries from the active product's pyproject.toml."""
@@ -459,7 +487,8 @@ class FeatureManager:
             if found is None:
                 contracts.missing.append(ref.name)
             else:
-                ext_raw, ref_raw, schema_raw, config_raw, schedule_raw = found
+                ext_raw, ref_raw, schema_raw, config_raw, schedule_raw, needs = found
+                contracts.requires[ref.name] = _required_packages(needs)
                 contracts.by_name[ref.name] = (ext_raw, ref_raw)
                 contracts.schedules[ref.name] = schedule_raw
                 contracts.params[ref.name] = parse_schema(
@@ -694,10 +723,10 @@ class FeatureManager:
 
     def _read_feature_declarations(
         self, features_dir: str, ref: FeatureRef, snapshot: dict
-    ) -> tuple[object, object, object, object, object] | None:
-        """:meth:`_read_feature_contract`, the feature's parameters and its
-        periodic jobs: ``(extensible_raw, refinement_raw, schema_raw,
-        config_raw, schedule_raw)``. ``schema_raw`` is None for a feature
+    ) -> tuple[object, object, object, object, object, object] | None:
+        """:meth:`_read_feature_contract`, the feature's parameters, its
+        periodic jobs and what it requires: ``(extensible_raw,
+        refinement_raw, schema_raw, config_raw, schedule_raw, requires_raw)``. ``schema_raw`` is None for a feature
         that declares no [tool.splent.config_schema], ``schedule_raw`` for
         one that declares no [tool.splent.schedule]."""
         data = self._read_feature_pyproject(features_dir, ref)
@@ -717,6 +746,7 @@ class FeatureManager:
                 splent.get("config_schema"),
                 splent.get("config"),
                 splent.get("schedule"),
+                contract.get("requires") if isinstance(contract, dict) else None,
             )
 
         item = snapshot.get(ref.name)
@@ -729,6 +759,7 @@ class FeatureManager:
             item.get("config_schema"),
             None,
             item.get("schedule"),
+            item.get("requires"),
         )
 
     def _warn_if_snapshot_stale(self, ref: FeatureRef, item: dict) -> None:
