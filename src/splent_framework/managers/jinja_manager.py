@@ -27,7 +27,7 @@ from splent_framework.nav.menu_registry import (
 )
 from splent_framework.rich_text import safe_url, sanitize_html
 from splent_framework.fields import field_inputs, field_values
-from splent_framework.people import person_name
+from splent_framework.people import person_name, person_url
 from splent_framework.periods import deadline_text, is_open, period_picker
 from splent_framework.roles import role_label
 from splent_framework.ui.parts import delete_button, flashes
@@ -122,6 +122,7 @@ class JinjaManager:
         self.app.jinja_env.globals["delete_button"] = delete_button
         self.app.jinja_env.globals["role_label"] = role_label
         self.app.jinja_env.globals["person_name"] = person_name
+        self.app.jinja_env.globals["person_url"] = person_url
         self.app.jinja_env.globals["deadline_text"] = deadline_text
         self.app.jinja_env.globals["is_open"] = is_open
         self.app.jinja_env.globals["period_picker"] = period_picker

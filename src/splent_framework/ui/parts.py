@@ -3,7 +3,8 @@
     {{ flashes() }}
     {{ delete_button(url_for("notes.admin_delete", note_id=note.id), note.title) }}
 
-``flashes`` shows what a view flashed. Each template had its own loop, and
+``flashes`` shows what a view flashed, once in each page: when the shell of
+the product draws it, the screen inside does not repeat it. Each template had its own loop, and
 most painted a warning green, as if it had gone well.
 
 ``delete_button`` is a form of its own, with the CSRF token and the question
@@ -12,7 +13,7 @@ splent-ui.js asks before it is sent.
 
 from __future__ import annotations
 
-from flask import current_app, get_flashed_messages
+from flask import current_app, g, get_flashed_messages
 from flask_babel import gettext as _
 from markupsafe import Markup
 
@@ -29,7 +30,11 @@ CROSS = (
 
 def flashes() -> Markup:
     """What the views flashed, or nothing. An error is announced at once,
-    anything else when the reader pauses."""
+    anything else when the reader pauses. The second time in a request it is
+    nothing."""
+    if g.get("_splent_flashes_drawn"):
+        return Markup("")
+    g._splent_flashes_drawn = True
     shown = Markup("")
     for category, message in get_flashed_messages(with_categories=True):
         kind = KINDS.get(category, category)

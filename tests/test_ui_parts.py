@@ -104,3 +104,8 @@ def test_an_app_without_csrf_protection():
     Babel(app)
     JinjaManager(app, {})
     assert 'value=""' in draw(app, "{{ delete_button('/x') }}")
+
+
+def test_flashes_are_drawn_once_in_a_page(app):
+    html = draw(app, "{{ flashes() }}<main>{{ flashes() }}</main>", ("One", "success"))
+    assert html.count("One") == 1 and html.endswith("<main></main>")

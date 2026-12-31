@@ -16,6 +16,15 @@ feature that keeps the list brings them::
 
     register_people_source("attended", PeopleSource("shop", "Shop", has, people))
     people_sources("attended", item)
+
+The page of a person, for whoever runs the product, is of one feature. The
+rest link to it, and add to it with the ``person.page`` template hook, which
+gets the account::
+
+    register_person_page(lambda user: url_for("people.show", id=user.id), may)
+    person_url(user)
+
+What may be certified of somebody is in ``merits``.
 """
 
 from __future__ import annotations
@@ -23,9 +32,19 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
+from flask_login import current_user
+
+from splent_framework.people.merits import (  # noqa: F401 - what a feature imports
+    Merit,
+    clear_merits,
+    merits_of,
+    register_merits,
+)
+
 _names: list[Callable] = []
 _people: dict[str, list[Callable]] = {}
 _sources: dict[str, dict[str, PeopleSource]] = {}
+_page: list[tuple[Callable, Callable]] = []
 
 
 class PeopleSourceError(ValueError):
@@ -108,8 +127,25 @@ def people_sources(word: str, item) -> list[PeopleSource]:
     return [s for s in _sources.get(word, {}).values() if s.has(item)]
 
 
+def register_person_page(url: Callable, may: Callable) -> None:
+    """``url(user)`` is the page of an account and ``may(viewer)`` whether
+    somebody opens them. The last one registered decides."""
+    _page[:] = [(url, may)]
+
+
+def person_url(user) -> str | None:
+    """The page of an account, for whoever is signed in. None when there is
+    none or they do not open it."""
+    if user is None or not _page:
+        return None
+    url, may = _page[0]
+    return url(user) if may(current_user) else None
+
+
 def clear_people() -> None:
     """Forget it all. For tests and process re-initialisation."""
+    clear_merits()
+    _page.clear()
     _names.clear()
     _people.clear()
     _sources.clear()

@@ -13,6 +13,9 @@ What belongs to a period keeps its id in ``period_id``, from
 ``current_period()``. With it, ``is_open(key, item)`` is also false for what is
 of an earlier one, and a list shows ``period_shown()`` with a
 ``period_picker()`` in its page.
+
+What a feature says of a period, its figures and its files, is in ``kept``:
+``register_period_figure`` and ``register_period_content``.
 """
 
 from __future__ import annotations
@@ -29,6 +32,13 @@ from markupsafe import Markup
 
 from sqlalchemy import or_
 from splent_framework.dates import format_datetime, utcnow
+from splent_framework.periods.kept import (  # noqa: F401 - what a feature imports
+    clear_period_kept,
+    period_contents,
+    period_figures,
+    register_period_content,
+    register_period_figure,
+)
 from splent_framework.site import local_today, site_timezone
 
 _KEEPER = "splent_periods"
